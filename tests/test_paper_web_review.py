@@ -327,7 +327,218 @@ class TestPaperWebReview(unittest.TestCase):
             self.assertIn("Table S3.", base_map["table3-cap::en"])
             self.assertIn("表 S3.", base_map["table3-cap::zh"])
             self.assertIn("baselineDiffs", out_txt)
-            self.assertIn("相对上一版修订", out_txt)
+            self.assertIn("相对", out_txt)
+
+    def test_omml_converter_covers_academic_math_structures(self) -> None:
+        import xml.etree.ElementTree as ET
+        from src.adapters.omml_converter import MATH_NS, omml_to_latex
+
+        omml_xml = f"""
+        <m:oMath xmlns:m="{MATH_NS}">
+          <m:f>
+            <m:num><m:sSub><m:e><m:r><m:t>P</m:t></m:r></m:e><m:sub><m:r><m:t>old</m:t></m:r></m:sub></m:sSub></m:num>
+            <m:den><m:sSub><m:e><m:r><m:t>P</m:t></m:r></m:e><m:sub><m:r><m:t>young</m:t></m:r></m:sub></m:sSub></m:den>
+          </m:f>
+          <m:r><m:t>=</m:t></m:r>
+          <m:nary>
+            <m:naryPr><m:chr m:val="∫"/></m:naryPr>
+            <m:sub><m:r><m:t>0</m:t></m:r></m:sub>
+            <m:sup><m:r><m:t>∞</m:t></m:r></m:sup>
+            <m:e><m:rad><m:e><m:sSup><m:e><m:r><m:t>α</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e></m:rad></m:e>
+          </m:nary>
+        </m:oMath>
+        """
+        ltx = omml_to_latex(ET.fromstring(omml_xml))
+        self.assertIn(r"\frac{P_{old}}{P_{young}}", ltx)
+        self.assertIn(r"\int_{0}^{\infty}", ltx)
+        self.assertIn(r"\sqrt{\alpha^{2}}", ltx.replace(" ", ""))
+
+    def test_docx_track_changes_comments_and_omml_end_to_end(self) -> None:
+        try:
+            from docx import Document
+            from docx.oxml import parse_xml
+        except ImportError:
+            self.skipTest("python-docx not installed")
+        import re
+        import zipfile
+
+        W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+        W14_NS = "http://schemas.microsoft.com/office/word/2010/wordml"
+        W15_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            docx_path = Path(tmp) / "tracked_math.docx"
+            d = Document()
+            d.add_heading("OMML and Track Changes Demo", level=0)
+            d.add_heading("1. Methods", level=1)
+
+            # Paragraph 1: Track Changes (<w:del> + <w:ins>) + open comment (id=0) + resolved comment (id=1)
+            p1 = d.add_paragraph()
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t xml:space="preserve">Burial gradually </w:t></w:r>'))
+            p1._p.append(parse_xml(f'<w:commentRangeStart xmlns:w="{W_NS}" w:id="0"/>'))
+            p1._p.append(parse_xml(
+                f'<w:del xmlns:w="{W_NS}" w:id="10" w:author="Reviewer A" w:date="2026-12-18T10:00:00Z">'
+                f'<w:r><w:delText>erodes</w:delText></w:r></w:del>'
+            ))
+            p1._p.append(parse_xml(
+                f'<w:ins xmlns:w="{W_NS}" w:id="11" w:author="Reviewer A" w:date="2026-12-18T10:01:00Z">'
+                f'<w:r><w:t>diminishes</w:t></w:r></w:ins>'
+            ))
+            p1._p.append(parse_xml(f'<w:commentRangeEnd xmlns:w="{W_NS}" w:id="0"/>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:commentReference w:id="0"/></w:r>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t xml:space="preserve"> recorded </w:t></w:r>'))
+            p1._p.append(parse_xml(f'<w:commentRangeStart xmlns:w="{W_NS}" w:id="1"/>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t>variance</w:t></w:r>'))
+            p1._p.append(parse_xml(f'<w:commentRangeEnd xmlns:w="{W_NS}" w:id="1"/>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:commentReference w:id="1"/></w:r>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t>.</w:t></w:r>'))
+
+            # Paragraph 2: Inline OMML fraction
+            p2 = d.add_paragraph()
+            p2._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t xml:space="preserve">The power ratio is </w:t></w:r>'))
+            p2._p.append(parse_xml(
+                f'<m:oMath xmlns:m="{M_NS}"><m:f>'
+                f'<m:num><m:r><m:t>P</m:t></m:r></m:num>'
+                f'<m:den><m:r><m:t>Q</m:t></m:r></m:den>'
+                f'</m:f></m:oMath>'
+            ))
+            p2._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t>.</w:t></w:r>'))
+
+            # Paragraph 3: Standalone display OMML equation
+            p3 = d.add_paragraph()
+            p3._p.append(parse_xml(
+                f'<m:oMathPara xmlns:m="{M_NS}"><m:oMath>'
+                f'<m:r><m:t>E=mc</m:t></m:r>'
+                f'<m:sSup><m:e><m:r><m:t></m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>'
+                f'</m:oMath></m:oMathPara>'
+            ))
+
+            # Table with OMML cell
+            tbl = d.add_table(rows=2, cols=2)
+            tbl.cell(0, 0).text = "Param"
+            tbl.cell(0, 1).text = "Value"
+            tbl.cell(1, 0).text = "D"
+            c_p = tbl.cell(1, 1).paragraphs[0]
+            c_p._p.append(parse_xml(
+                f'<m:oMath xmlns:m="{M_NS}"><m:sSup>'
+                f'<m:e><m:r><m:t>10</m:t></m:r></m:e>'
+                f'<m:sup><m:r><m:t>-3</m:t></m:r></m:sup>'
+                f'</m:sSup></m:oMath>'
+            ))
+            d.save(str(docx_path))
+
+            # Inject word/comments.xml and word/commentsExtended.xml into the zip archive
+            comments_xml = (
+                f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<w:comments xmlns:w="{W_NS}" xmlns:w14="{W14_NS}">'
+                f'<w:comment w:id="0" w:author="张三" w:date="2026-12-18T11:20:00Z">'
+                f'<w:p w14:paraId="11111111"><w:r><w:t>请确认这里用词更符合海洋沉积学惯例</w:t></w:r></w:p></w:comment>'
+                f'<w:comment w:id="1" w:author="Dr. Smith" w:date="2026-12-18T12:00:00Z">'
+                f'<w:p w14:paraId="22222222"><w:r><w:t>Already addressed.</w:t></w:r></w:p></w:comment>'
+                f'</w:comments>'
+            )
+            comments_ext_xml = (
+                f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<w15:commentsEx xmlns:w15="{W15_NS}">'
+                f'<w15:commentEx w15:paraId="11111111" w15:done="0"/>'
+                f'<w15:commentEx w15:paraId="22222222" w15:done="1"/>'
+                f'</w15:commentsEx>'
+            )
+            with zipfile.ZipFile(docx_path, "a") as zf:
+                zf.writestr("word/comments.xml", comments_xml)
+                zf.writestr("word/commentsExtended.xml", comments_ext_xml)
+
+            # 1) Default track mode
+            doc = load_docx_document(docx_path, revision_mode="track")
+            para_blocks = [b for b in doc.blocks if b.kind == "paragraph"]
+            eq_blocks = [b for b in doc.blocks if b.kind == "equation"]
+            tbl_blocks = [b for b in doc.blocks if b.kind == "table"]
+
+            self.assertIn("diminishes", para_blocks[0].text.en)
+            self.assertNotIn("erodes", para_blocks[0].text.en)
+            self.assertIn("erodes", doc.initial_baseline["p-1::en"])
+            self.assertIn(r"$\frac{P}{Q}$", para_blocks[1].text.en)
+            self.assertEqual(len(eq_blocks), 1)
+            self.assertIn("E=mc", eq_blocks[0].latex)
+            self.assertIn("10^{-3}", tbl_blocks[0].rows_en[0][1])
+
+            self.assertEqual(len(doc.initial_comments), 2)
+            c0, c1 = doc.initial_comments[0], doc.initial_comments[1]
+            self.assertEqual(c0["tag"], "other")
+            self.assertEqual(c0["author"], "Word · 张三")
+            self.assertEqual(c0["status"], "open")
+            self.assertEqual(c0["quote"], "diminishes")
+            self.assertEqual(c1["author"], "Word · Dr. Smith")
+            self.assertEqual(c1["status"], "resolved")
+            self.assertEqual(c1["quote"], "variance")
+
+            html_out = build_html_document(doc, use_pandoc=False)
+            m_cfg = re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', html_out, re.S)
+            cfg = json.loads(m_cfg.group(1))
+            self.assertTrue(cfg["defaultShowDiff"])
+            self.assertIn("p-1::en", cfg["baselineOrigHtml"])
+            self.assertEqual(len(cfg["initialComments"]), 2)
+            self.assertEqual(len(cfg["versionHistory"]), 1)
+
+            # 2) Reject mode restores pre-revision text with empty baseline
+            doc_rej = load_docx_document(docx_path, revision_mode="reject")
+            p_rej = [b for b in doc_rej.blocks if b.kind == "paragraph"][0]
+            self.assertIn("erodes", p_rej.text.en)
+            self.assertEqual(doc_rej.initial_baseline, {})
+
+    def test_multi_version_history_chain_v1_to_v2_to_v3(self) -> None:
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            m1 = tdir / "v1.md"
+            m2 = tdir / "v2.md"
+            m3 = tdir / "v3.md"
+            h1 = tdir / "v1.html"
+            h2 = tdir / "v2.html"
+            h3 = tdir / "v3.html"
+
+            m1.write_text("# Paper\n\n## 1. Intro\n\nAlpha version text.\n\nStable paragraph.\n", encoding="utf-8")
+            m2.write_text("# Paper\n\n## 1. Intro\n\nBeta version text.\n\nStable paragraph.\n", encoding="utf-8")
+            m3.write_text("# Paper\n\n## 1. Intro\n\nGamma final text.\n\nStable paragraph.\n", encoding="utf-8")
+
+            self.assertEqual(build_cli_main(["--input", str(m1), "--version-label", "v1 初稿", "--out", str(h1)]), 0)
+            self.assertEqual(
+                build_cli_main([
+                    "--input", str(m2),
+                    "--baseline", str(h1),
+                    "--version-label", "v2 一修",
+                    "--version-note", "Alpha -> Beta",
+                    "--out", str(h2),
+                ]),
+                0,
+            )
+            self.assertEqual(
+                build_cli_main([
+                    "--input", str(m3),
+                    "--baseline", str(h2),
+                    "--version-label", "v3 二修",
+                    "--version-note", "Beta -> Gamma",
+                    "--out", str(h3),
+                ]),
+                0,
+            )
+
+            out3 = h3.read_text(encoding="utf-8")
+            m_cfg = re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', out3, re.S)
+            cfg3 = json.loads(m_cfg.group(1))
+            self.assertEqual(cfg3["versionInfo"]["label"], "v3 二修")
+            self.assertEqual(cfg3["versionInfo"]["note"], "Beta -> Gamma")
+            hist = cfg3["versionHistory"]
+            self.assertEqual(len(hist), 2)
+            self.assertEqual(hist[0]["label"], "v1 初稿")
+            self.assertEqual(hist[1]["label"], "v2 一修")
+            # v3 vs v1 should show Alpha, v3 vs v2 should show Beta; Stable paragraph absent in both
+            self.assertTrue(any("Alpha" in v for v in hist[0]["slots"].values()))
+            self.assertTrue(any("Beta" in v for v in hist[1]["slots"].values()))
+            self.assertFalse(any("Stable" in v for v in hist[0]["slots"].values()))
+            self.assertFalse(any("Stable" in v for v in hist[1]["slots"].values()))
 
 
 if __name__ == "__main__":

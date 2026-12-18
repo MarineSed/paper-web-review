@@ -19,6 +19,9 @@
   const STORAGE_KEY = CFG.storageKey;
   const TAG_MAP = {};
   (CFG.tags || []).forEach(function(t) { TAG_MAP[t.id] = t; });
+  const VERSION_INFO = CFG.versionInfo || { id: 'v1', label: 'v1', createdAt: '', note: '' };
+  const VERSION_HISTORY = Array.isArray(CFG.versionHistory) ? CFG.versionHistory : [];
+  const DEFAULT_COMPARE_ID = VERSION_HISTORY.length > 0 ? VERSION_HISTORY[VERSION_HISTORY.length - 1].id : '';
 
   const state = {
     mode: CFG.defaultMode || 'side',
@@ -27,12 +30,15 @@
     showDiff: Boolean(CFG.defaultShowDiff),
     drawer: false,
     drawerFilter: 'all', // 'all' | 'baseline' | 'open' | 'edits' | tagId
+    compareVersionId: DEFAULT_COMPARE_ID,
     edits: {},           // key -> { key, bid, lang, sec, origHtml, origText, newHtml, newText, ts }
-    comments: []         // { id, key, bid, lang, sec, tag, quote, text, status, ts }
+    comments: [],        // { id, key, bid, lang, sec, tag, author?, quote, text, status, ts }
+    snapshots: []        // { id, label, ts, edits, comments }
   };
 
   const origCache = {};
-  const baselineDiffs = {};
+  let baselineDiffs = {};
+  let activeBaselineLabel = '';
   let activeEditKey = null;
   let pendingSel = null;
   let toastTimer = null;
@@ -109,41 +115,155 @@
   }
 
   function initSlots() {
-    const baseMap = CFG.baselineOrigHtml || {};
     document.querySelectorAll('.rev-slot').forEach(function(slot) {
       const row = slot.closest('.rev-row');
       const bid = row.getAttribute('data-bid');
       const lang = slot.getAttribute('data-lang');
       const key = slotKey(bid, lang);
       const txtEl = slot.querySelector('.txt');
-      const curHtml = txtEl.innerHTML;
-      const curText = extractReadableText(txtEl);
       origCache[key] = {
-        html: curHtml,
-        text: curText
+        html: txtEl.innerHTML,
+        text: extractReadableText(txtEl),
+        sec: row.getAttribute('data-sec') || bid,
+        bid: bid,
+        lang: lang
       };
-      if (Object.prototype.hasOwnProperty.call(baseMap, key)) {
-        const tmp = document.createElement('div');
-        tmp.innerHTML = baseMap[key];
-        const prevText = extractReadableText(tmp);
-        if (prevText !== curText) {
-          baselineDiffs[key] = {
-            key: key,
-            bid: bid,
-            lang: lang,
-            sec: row.getAttribute('data-sec') || bid,
-            origHtml: baseMap[key],
-            origText: prevText,
-            newHtml: curHtml,
-            newText: curText
-          };
-        }
-      }
       txtEl.addEventListener('dblclick', function() {
         if (state.review) startEdit(bid, lang);
       });
     });
   }
+
+  function rebuildBaselineDiffs(versionId) {
+    baselineDiffs = {};
+    activeBaselineLabel = '';
+    let baseMap = null;
+    if (VERSION_HISTORY.length > 0) {
+      const entry = VERSION_HISTORY.find(function(v) { return v.id === versionId; }) || VERSION_HISTORY[VERSION_HISTORY.length - 1];
+      if (entry) {
+        state.compareVersionId = entry.id;
+        baseMap = entry.slots || {};
+        activeBaselineLabel = entry.label || entry.id;
+      }
+    } else if (CFG.baselineOrigHtml) {
+      baseMap = CFG.baselineOrigHtml;
+      activeBaselineLabel = CFG.baselineName || '上一版';
+    }
+    if (!baseMap) return;
+
+    Object.keys(origCache).forEach(function(key) {
+      if (!Object.prototype.hasOwnProperty.call(baseMap, key)) return;
+      const cur = origCache[key];
+      const tmp = document.createElement('div');
+      tmp.innerHTML = baseMap[key];
+      const prevText = extractReadableText(tmp);
+      if (prevText !== cur.text) {
+        baselineDiffs[key] = {
+          key: key,
+          bid: cur.bid,
+          lang: cur.lang,
+          sec: cur.sec,
+          origHtml: baseMap[key],
+          origText: prevText,
+          newHtml: cur.html,
+          newText: cur.text
+        };
+      }
+    });
+  }
+
+  function renderVersionPanel() {
+    const curEl = document.getElementById('ver-current');
+    if (curEl) {
+      curEl.textContent = (VERSION_INFO.label || VERSION_INFO.id || 'v1') + (VERSION_INFO.createdAt ? ' · ' + VERSION_INFO.createdAt : '');
+    }
+    const noteEl = document.getElementById('ver-note');
+    if (noteEl) noteEl.textContent = VERSION_INFO.note || '';
+
+    const wrapEl = document.getElementById('ver-compare-wrap');
+    const selEl = document.getElementById('ver-compare-select');
+    if (wrapEl && selEl) {
+      if (VERSION_HISTORY.length > 0) {
+        wrapEl.style.display = 'block';
+        selEl.innerHTML = '';
+        VERSION_HISTORY.slice().reverse().forEach(function(v) {
+          const opt = document.createElement('option');
+          opt.value = v.id;
+          const cnt = typeof v.changedCount === 'number' ? v.changedCount : Object.keys(v.slots || {}).length;
+          opt.textContent = (v.label || v.id) + ' (' + cnt + '处差异)';
+          if (v.id === state.compareVersionId) opt.selected = true;
+          selEl.appendChild(opt);
+        });
+      } else {
+        wrapEl.style.display = 'none';
+      }
+    }
+
+    const snapList = document.getElementById('ver-snap-list');
+    if (!snapList) return;
+    snapList.innerHTML = '';
+    (state.snapshots || []).forEach(function(snap) {
+      const row = document.createElement('div');
+      row.className = 'ver-snap-item';
+      const nE = Object.keys(snap.edits || {}).length;
+      const nC = (snap.comments || []).length;
+      row.innerHTML =
+        '<span class="ver-snap-name" title="' + escapeHtml(snap.label + ' · ' + snap.ts + ' (' + nE + '改/' + nC + '批)') + '">' +
+          escapeHtml(snap.label) +
+        '</span>' +
+        '<span class="ver-snap-btns">' +
+          '<button type="button" data-act="restore">恢复</button>' +
+          '<button type="button" class="del" data-act="del" title="删除快照">&times;</button>' +
+        '</span>';
+      row.querySelector('[data-act="restore"]').onclick = function() {
+        if (!confirm('确认恢复到本地快照“' + snap.label + '”？当前未保存的修改将被替换。')) return;
+        state.edits = JSON.parse(JSON.stringify(snap.edits || {}));
+        state.comments = JSON.parse(JSON.stringify(snap.comments || []));
+        activeEditKey = null;
+        saveStorage();
+        renderAllSlots();
+        updateStatsAndDrawer();
+        showToast('已恢复快照：' + snap.label);
+      };
+      row.querySelector('[data-act="del"]').onclick = function() {
+        state.snapshots = state.snapshots.filter(function(x) { return x.id !== snap.id; });
+        saveStorage();
+        renderVersionPanel();
+      };
+      snapList.appendChild(row);
+    });
+  }
+
+  window.selectBaselineVersion = function(versionId) {
+    rebuildBaselineDiffs(versionId);
+    if (!state.showDiff && Object.keys(baselineDiffs).length > 0) {
+      state.showDiff = true;
+      document.getElementById('btn-diff-view').classList.toggle('active', true);
+    }
+    saveStorage();
+    renderVersionPanel();
+    renderAllSlots();
+    updateStatsAndDrawer();
+    showToast('已切换对比基准：' + (activeBaselineLabel || versionId));
+  };
+
+  window.saveLocalSnapshot = function() {
+    const defName = '快照 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+    const name = prompt('输入本地审阅快照名称（保存当前全部编辑与批注）：', defName);
+    if (name === null) return;
+    const label = name.trim() || defName;
+    const snap = {
+      id: 'snap_' + Date.now(),
+      label: label,
+      ts: new Date().toLocaleString('zh-CN', { hour12: false }),
+      edits: JSON.parse(JSON.stringify(state.edits)),
+      comments: JSON.parse(JSON.stringify(state.comments))
+    };
+    state.snapshots = [snap].concat(state.snapshots || []).slice(0, 15);
+    saveStorage();
+    renderVersionPanel();
+    showToast('已保存本地快照：' + label);
+  };
 
   function saveStorage() {
     try {
@@ -152,8 +272,10 @@
         theme: state.theme,
         review: state.review,
         showDiff: state.showDiff,
+        compareVersionId: state.compareVersionId,
         edits: state.edits,
-        comments: state.comments
+        comments: state.comments,
+        snapshots: state.snapshots
       }));
     } catch (e) {}
   }
@@ -161,18 +283,27 @@
   function loadStorage() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
+      if (!raw) {
+        if (Array.isArray(CFG.initialComments) && CFG.initialComments.length > 0) {
+          state.comments = CFG.initialComments.map(function(c) {
+            return Object.assign({ tag: 'other', status: 'open' }, c);
+          });
+        }
+        return;
+      }
       const d = JSON.parse(raw);
       if (d.mode && (CFG.isBilingual || d.mode === CFG.primaryLang)) state.mode = d.mode;
       if (d.theme) state.theme = d.theme;
       if (typeof d.review === 'boolean') state.review = d.review;
       if (typeof d.showDiff === 'boolean') state.showDiff = d.showDiff;
+      if (typeof d.compareVersionId === 'string' && d.compareVersionId) state.compareVersionId = d.compareVersionId;
       if (d.edits) state.edits = d.edits;
       if (Array.isArray(d.comments)) {
         state.comments = d.comments.map(function(c) {
           return Object.assign({ tag: 'other', status: 'open' }, c);
         });
       }
+      if (Array.isArray(d.snapshots)) state.snapshots = d.snapshots;
     } catch (e) {}
   }
 
@@ -243,7 +374,8 @@
       if (base && state.showDiff) {
         const dpBase = document.createElement('div');
         dpBase.className = 'diff-preview diff-baseline';
-        dpBase.innerHTML = '<span class="diff-tag diff-tag-base">相对上一版修订</span>' + computeDiffHtml(base.origText, base.newText, lang);
+        const baseLbl = activeBaselineLabel ? ('相对 ' + escapeHtml(activeBaselineLabel) + ' 修订') : '相对上一版修订';
+        dpBase.innerHTML = '<span class="diff-tag diff-tag-base">' + baseLbl + '</span>' + computeDiffHtml(base.origText, base.newText, lang);
         slot.appendChild(dpBase);
       }
       if (ed && state.showDiff) {
@@ -263,7 +395,9 @@
           card.style.borderLeftColor = c.status === 'resolved' ? '#94a3b8' : ti.color;
           let htmlStr =
             '<div class="cmt-meta">' +
-              '<span><span class="tag-badge" style="background:' + ti.color + '">' + escapeHtml(ti.label) + '</span> · ' + escapeHtml(c.ts) + '</span>' +
+              '<span><span class="tag-badge" style="background:' + ti.color + '">' + escapeHtml(ti.label) + '</span>' +
+              (c.author ? ' <span class="cmt-author">' + escapeHtml(c.author) + '</span>' : '') +
+              ' · ' + escapeHtml(c.ts) + '</span>' +
               '<span>' + (c.status === 'resolved' ? '已解决' : '待处理') + '</span>' +
             '</div>';
           if (c.quote) htmlStr += '<div class="cmt-quote">“' + escapeHtml(c.quote) + '”</div>';
@@ -554,6 +688,7 @@
       item.innerHTML =
         '<div class="drawer-item-loc">' +
           '<span class="tag-badge" style="background:' + ti.color + '">' + escapeHtml(ti.label) + '</span>' +
+          (c.author ? '<span class="cmt-author">' + escapeHtml(c.author) + '</span>' : '') +
           '<span>[' + c.lang.toUpperCase() + ' · ' + (c.status === 'resolved' ? '已解决' : '待处理') + '] ' + escapeHtml(c.sec) + '</span>' +
         '</div>' +
         (c.quote ? '<div class="cmt-quote">“' + escapeHtml(c.quote) + '”</div>' : '') +
@@ -693,8 +828,9 @@
     if (cmts.length === 0) lines.push('（无批注）', '');
     cmts.forEach(function(c, idx) {
       const ti = tagInfo(c.tag);
+      const authorPart = c.author ? (' · ' + c.author) : '';
       lines.push(
-        '### ' + (idx + 1) + '. [' + ti.label + ' · ' + c.lang.toUpperCase() + ' · ' + (c.status === 'resolved' ? '已解决' : '待处理') + '] ' + c.sec + ' (`' + c.bid + '`)'
+        '### ' + (idx + 1) + '. [' + ti.label + authorPart + ' · ' + c.lang.toUpperCase() + ' · ' + (c.status === 'resolved' ? '已解决' : '待处理') + '] ' + c.sec + ' (`' + c.bid + '`)'
       );
       if (c.quote) lines.push('- **引用片段：** ' + c.quote);
       lines.push('- **批注意见：** ' + c.text);
@@ -819,6 +955,8 @@
 
   initSlots();
   loadStorage();
+  rebuildBaselineDiffs(state.compareVersionId);
+  renderVersionPanel();
   setMode(state.mode);
   setTheme(state.theme);
   toggleReviewMode(state.review);

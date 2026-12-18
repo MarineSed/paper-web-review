@@ -133,6 +133,8 @@ class PaperDocument:
     storage_key: str = "paper_web_review_default"
     export_prefix: str = "Paper_Review"
     source_info: dict[str, Any] = field(default_factory=dict)
+    initial_comments: list[dict[str, Any]] = field(default_factory=list)
+    initial_baseline: dict[str, str] = field(default_factory=dict)
 
     def detect_language_profile(self) -> None:
         """Auto-detect whether document has bilingual content and its primary language."""
@@ -252,6 +254,8 @@ class PaperDocument:
             storage_key=str(data.get("storage_key", "paper_web_review_default")),
             export_prefix=str(data.get("export_prefix", "Paper_Review")),
             source_info=dict(data.get("source_info", {})),
+            initial_comments=list(data.get("initial_comments", [])),
+            initial_baseline=dict(data.get("initial_baseline", {})),
         )
         doc.detect_language_profile()
         return doc

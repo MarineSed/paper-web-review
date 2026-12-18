@@ -23,9 +23,12 @@ Instead of reviewing dense LaTeX/Markdown/Word files in plain editors, compile a
 - **Multi-Format Pluggable Adapters** (read-only on sources, protected by `ensure_safe_output_path`):
   - **Markdown (`.md`)**: Single-language (auto-detects EN/ZH) or bilingual `--input en.md --zh zh.md`.
   - **LaTeX (`.tex` or `sections/`)**: Supports modular `sections/*.tex`, `.bib`, `key_numbers.tex` macros, and `zh_translation.json`.
-  - **Word (`.docx`)**: Single-language or bilingual pair via `python-docx` (auto-extracts tables & embedded images).
+  - **Word (`.docx`)**: Single-language or bilingual pair via `python-docx` — auto-extracts tables, embedded images, **OMML equations** (`<m:oMath>` / `<m:oMathPara>` → LaTeX → MathML), **Word Track Changes** (`<w:ins>` / `<w:del>`, default `--docx-revisions track`), and **Word existing comments** (`word/comments.xml` + resolved status, tagged as `其他` with `Word · <author>` badge).
   - **Paper IR JSON (`.json`)**: Direct canonical schema for complex bespoke tables/figures.
   - **Legacy Preview HTML (`.html`)**: Losslessly upgrades any older review HTML into the latest template (preserving `<main class="paper">`, Base64 figures, MathML, `data-bid`, and `STORAGE_KEY`).
+- **Built-In Multi-Version Management (`versionHistory` + Local Snapshots)**:
+  - Passing `--baseline <previous.html>` together with `--version-label` and `--version-note` automatically inherits the prior `versionHistory` chain using lightweight per-slot incremental text snapshots (never duplicating Base64 images).
+  - The sidebar **Version / 版本管理** panel displays the current version badge, lets the author switch the Track Changes comparison target to **any** prior version in the history dropdown, and supports saving/restoring local browser snapshots in `localStorage`.
 - **Zero-Install Offline HTML5 Output**:
   - **Base64 Image Embedding (default ON)**: Single `.html` file ready for WeChat/email/local archiving with zero broken images (`--no-embed-images` to link externally).
   - **Offline Native MathML**: Batch-rendered via Pandoc when available, with graceful fallback if Pandoc is absent.
@@ -61,15 +64,19 @@ python "<SKILL_DIR>/scripts/build_review_page.py" \
   --zh-json manuscript/data_contract/zh_translation.json \
   --assets manuscript --out outputs/manuscript_review.html
 
-# 4. Word (.docx), monolingual or bilingual
+# 4. Word (.docx), monolingual or bilingual (supports OMML math, Track Changes & Comments)
 python "<SKILL_DIR>/scripts/build_review_page.py" \
   --input manuscript_en.docx --zh manuscript_zh.docx \
+  --docx-revisions track \
+  --version-label "v1 (Word导入)" \
   --out outputs/docx_review.html
 
-# 5. Lossless upgrade of an older review HTML file (with optional baseline diff)
+# 5. Lossless upgrade / multi-version rebuild with automatic baseline diff & history chain
 python "<SKILL_DIR>/scripts/build_review_page.py" \
   --input path/to/revised_preview.html \
   --baseline path/to/previous_preview.html \
+  --version-label "v2 (审读修订)" \
+  --version-note "Addressed 12 reviewer comments" \
   --storage-key my_paper_v2 \
   --out outputs/revised_review_v2.html
 ```

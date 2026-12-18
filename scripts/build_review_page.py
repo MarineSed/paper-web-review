@@ -70,6 +70,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", "-o", required=True, help="Output HTML path (e.g., outputs/paper_review.html).")
     parser.add_argument("--storage-key", help="Optional localStorage key for isolating browser review state.")
     parser.add_argument("--baseline", help="Optional previous review HTML for automatic version-to-version Track Changes diff.")
+    parser.add_argument("--version-label", help="Human-readable label for this version (e.g. 'v2 (审读修订)').")
+    parser.add_argument("--version-note", default="", help="Optional short changelog note stored in version metadata.")
+    parser.add_argument(
+        "--docx-revisions",
+        choices=("track", "accept", "reject"),
+        default="track",
+        help="How to handle Word (.docx) Track Changes (<w:ins>/<w:del>): 'track' (default), 'accept', or 'reject'.",
+    )
     parser.add_argument(
         "--bid-alias",
         action="append",
@@ -123,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
             baseline_html_path=baseline_path,
             bid_aliases=bid_aliases,
             default_show_diff=default_show_diff,
+            version_label=args.version_label,
+            version_note=args.version_note,
         )
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(html_str, encoding="utf-8")
@@ -140,7 +150,12 @@ def main(argv: list[str] | None = None) -> int:
             storage_key=args.storage_key,
         )
     elif fmt == "docx":
-        doc = load_docx_document(in_path, zh_path=zh_path, storage_key=args.storage_key)
+        doc = load_docx_document(
+            in_path,
+            zh_path=zh_path,
+            storage_key=args.storage_key,
+            revision_mode=args.docx_revisions,
+        )
     elif fmt == "json":
         doc = load_json_document(in_path, storage_key=args.storage_key)
     else:
@@ -154,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
         baseline_html_path=baseline_path,
         bid_aliases=bid_aliases,
         default_show_diff=default_show_diff,
+        version_label=args.version_label,
+        version_note=args.version_note,
     )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

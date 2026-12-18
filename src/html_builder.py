@@ -10,6 +10,11 @@ from pathlib import Path
 
 from .config import ANNOTATION_TAGS, SUPPORTED_IMAGE_MIMES, TEMPLATES_DIR
 from .math_renderer import MathMlCache, collect_inline_math, render_inline_html
+from .versioning import (
+    build_version_payload,
+    compute_baseline_orig_map,
+    extract_review_slots,
+)
 from .schema import (
     BiText,
     DividerBlock,
@@ -249,69 +254,8 @@ def _collect_all_math(doc: PaperDocument) -> tuple[list[str], list[str]]:
             inline_texts.extend(blk.heading.all_texts())
             inline_texts.extend(blk.items)
 
+    inline_texts.extend(doc.initial_baseline.values())
     return collect_inline_math(inline_texts), block_eqs
-
-
-def _strip_tags_for_compare(inner_html: str) -> str:
-    """Normalize slot HTML into comparable plain text (matching JS extractReadableText)."""
-    def _math_repl(m: re.Match[str]) -> str:
-        ann = re.search(r"<annotation[^>]*>(.*?)</annotation>", m.group(0), re.S | re.I)
-        if ann:
-            return "$" + html.unescape(ann.group(1)).strip() + "$"
-        return html.unescape(re.sub(r"<[^>]+>", "", m.group(0))).strip()
-
-    s = re.sub(r"<math\b[^>]*>.*?</math>", _math_repl, inner_html, flags=re.S | re.I)
-    s = html.unescape(re.sub(r"<[^>]+>", "", s))
-    return re.sub(r"\s+", " ", s).strip()
-
-
-def extract_review_slots(html_str: str) -> dict[tuple[str, str], str]:
-    """Extract `{(bid, lang): inner_html}` from a Paper Web Review HTML document."""
-    slots: dict[tuple[str, str], str] = {}
-    bids = list(re.finditer(r'data-bid="([^"]+)"', html_str))
-    for idx, mb in enumerate(bids):
-        bid = html.unescape(mb.group(1))
-        start = mb.start()
-        end = bids[idx + 1].start() if idx + 1 < len(bids) else len(html_str)
-        chunk = html_str[start:end]
-        for lang in ("en", "zh"):
-            ms = re.search(
-                rf'<div\b[^>]*class="[^"]*rev-slot[^"]*"[^>]*data-lang="{lang}"[^>]*>\s*<(?:p|div|h[1-6]|span)\b[^>]*class="[^"]*\btxt\b[^"]*"[^>]*>(.*?)</(?:p|div|h[1-6]|span)>\s*</div>',
-                chunk,
-                re.S | re.I,
-            )
-            if ms:
-                slots[(bid, lang)] = ms.group(1)
-    return slots
-
-
-def compute_baseline_orig_map(
-    new_body_html: str,
-    baseline_html_path: Path,
-    bid_aliases: dict[str, str] | None = None,
-) -> dict[str, str]:
-    """Compare new review slots against a previous review HTML and return changed originals.
-
-    Returns a dict mapping `"{bid}::{lang}"` -> previous slot inner HTML for every
-    slot whose normalized readable text differs from the baseline HTML.
-    """
-    baseline_raw = Path(baseline_html_path).read_text(encoding="utf-8")
-    m_base_main = re.search(r'<main\b[^>]*class="[^"]*paper[^"]*"[^>]*>(.*?)</main>', baseline_raw, re.S | re.I)
-    base_scope = m_base_main.group(1) if m_base_main else baseline_raw
-
-    old_slots = extract_review_slots(base_scope)
-    new_slots = extract_review_slots(new_body_html)
-    aliases = bid_aliases or {}
-
-    diff_map: dict[str, str] = {}
-    for (bid, lang), new_inner in new_slots.items():
-        lookup_bid = aliases.get(bid, bid)
-        old_inner = old_slots.get((lookup_bid, lang))
-        if old_inner is None:
-            continue
-        if _strip_tags_for_compare(old_inner) != _strip_tags_for_compare(new_inner):
-            diff_map[f"{bid}::{lang}"] = old_inner
-    return diff_map
 
 
 def _embed_relative_images(body_html: str, asset_base_dir: Path) -> str:
@@ -339,6 +283,8 @@ def build_html_document(
     baseline_html_path: Path | None = None,
     bid_aliases: dict[str, str] | None = None,
     default_show_diff: bool | None = None,
+    version_label: str | None = None,
+    version_note: str = "",
 ) -> str:
     """Compile a PaperDocument IR into a self-contained offline HTML5 review workbench."""
     doc.detect_language_profile()
@@ -536,10 +482,18 @@ def build_html_document(
     page_title = f"{title_str} | {'中英对照审阅版' if is_bi else '交互式审阅版'}"
 
     body_html = "\n".join(body)
-    baseline_map = (
-        compute_baseline_orig_map(body_html, baseline_html_path, bid_aliases=bid_aliases)
-        if baseline_html_path is not None
-        else {}
+    rendered_initial_baseline = (
+        {k: render_inline_html(v, mml) for k, v in doc.initial_baseline.items()}
+        if doc.initial_baseline
+        else None
+    )
+    version_info, version_history, baseline_map = build_version_payload(
+        body_html,
+        baseline_html_path=baseline_html_path,
+        bid_aliases=bid_aliases,
+        version_label=version_label,
+        version_note=version_note,
+        initial_baseline_map=rendered_initial_baseline,
     )
     show_diff_default = (
         bool(default_show_diff)
@@ -555,12 +509,20 @@ def build_html_document(
         "primaryLang": p_lang,
         "defaultMode": default_mode,
         "defaultShowDiff": show_diff_default,
+        "versionInfo": version_info,
+        "versionHistory": version_history,
         "tags": list(ANNOTATION_TAGS),
         "sourceInfo": doc.source_info,
     }
     if baseline_map:
         config_payload["baselineOrigHtml"] = baseline_map
-        config_payload["baselineName"] = Path(baseline_html_path).name if baseline_html_path else ""
+        config_payload["baselineName"] = (
+            Path(baseline_html_path).name
+            if baseline_html_path
+            else (version_history[-1]["label"] if version_history else "")
+        )
+    if doc.initial_comments:
+        config_payload["initialComments"] = doc.initial_comments
 
     mode_switcher_html = (
         """<div class="ctrl-box" id="view-mode-box">
@@ -602,6 +564,8 @@ def upgrade_legacy_review_html(
     baseline_html_path: Path | None = None,
     bid_aliases: dict[str, str] | None = None,
     default_show_diff: bool | None = None,
+    version_label: str | None = None,
+    version_note: str = "",
 ) -> str:
     """Losslessly upgrade an existing offline preview HTML into the latest review template.
 
@@ -652,10 +616,12 @@ def upgrade_legacy_review_html(
     css = (TEMPLATES_DIR / "paper_review.css").read_text(encoding="utf-8")
     js = (TEMPLATES_DIR / "paper_review.js").read_text(encoding="utf-8")
 
-    baseline_map = (
-        compute_baseline_orig_map(body_html, baseline_html_path, bid_aliases=bid_aliases)
-        if baseline_html_path is not None
-        else {}
+    version_info, version_history, baseline_map = build_version_payload(
+        body_html,
+        baseline_html_path=baseline_html_path,
+        bid_aliases=bid_aliases,
+        version_label=version_label,
+        version_note=version_note,
     )
     show_diff_default = (
         bool(default_show_diff)
@@ -671,6 +637,8 @@ def upgrade_legacy_review_html(
         "primaryLang": p_lang,
         "defaultMode": default_mode,
         "defaultShowDiff": show_diff_default,
+        "versionInfo": version_info,
+        "versionHistory": version_history,
         "tags": list(ANNOTATION_TAGS),
         "sourceInfo": {"format": "html_upgrade", "source": str(Path(legacy_html_path).resolve())},
     }

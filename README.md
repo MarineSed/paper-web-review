@@ -18,12 +18,15 @@ paper-web-review/
 │   ├── config.py                # Paths, annotation taxonomy & read-only guardrails
 │   ├── schema.py                # Canonical PaperDocument IR dataclasses
 │   ├── math_renderer.py         # Pandoc batch MathML renderer with safe fallback
+│   ├── versioning.py            # Incremental multi-version history chain & baseline diff
 │   ├── html_builder.py          # IR + templates -> Base64 single-file HTML5
 │   ├── review_sync.py           # v1/v2 review JSON parser & Markdown synthesizer
 │   └── adapters/
 │       ├── markdown_adapter.py  # Monolingual & bilingual Markdown parser
 │       ├── latex_adapter.py     # Single & modular LaTeX + BibTeX + zh_translation.json
-│       ├── docx_adapter.py      # Monolingual & bilingual Word (.docx) + embedded images
+│       ├── docx_adapter.py      # Monolingual & bilingual Word (.docx) + OMML + Track Changes + Comments
+│       ├── docx_xml_utils.py    # OOXML parser for <w:ins>/<w:del>, comments.xml & OMML
+│       ├── omml_converter.py    # Pure recursive OMML (<m:oMath>/<m:oMathPara>) -> LaTeX converter
 │       └── json_adapter.py      # Canonical Paper IR JSON loader
 ├── templates/
 │   ├── shell.html               # HTML5 page structure
@@ -48,10 +51,11 @@ python scripts/build_review_page.py \
 ```
 Double-click `examples/demo_bilingual_preview.html` to open it in any browser (no server required; `examples/*_preview.html` is ignored by `.gitignore`).
 
-### 2. Build from a Word (`.docx`) File
+### 2. Build from a Word (`.docx`) File (with OMML Math, Track Changes & Comments)
 ```powershell
-python scripts/build_review_page.py --input draft.docx --out outputs/draft_review.html
+python scripts/build_review_page.py --input draft.docx --docx-revisions track --out outputs/draft_review.html
 ```
+Automatically converts native Word OMML equations (`<m:oMath>` / `<m:oMathPara>`), preserves Word Track Changes (`<w:ins>`/`<w:del>`) as reviewable diffs (`--docx-revisions track|accept|reject`), and imports existing Word comments (`word/comments.xml`, tagged `其他` with `Word · <author>` badge).
 
 ### 3. Build from a Modular LaTeX Project
 ```powershell
@@ -64,15 +68,17 @@ python scripts/build_review_page.py `
   --out outputs/manuscript_review.html
 ```
 
-### 4. Rebuild a Revised Version with Automatic Track Changes (`--baseline`)
+### 4. Multi-Version Management & Automatic Track Changes (`--baseline`)
 ```bash
 python scripts/build_review_page.py \
   --input paper_v2_en.md --zh paper_v2_zh.md \
   --baseline outputs/paper_v1_review.html \
+  --version-label "v2 (Revision 1)" \
+  --version-note "Addressed reviewer comments" \
   --storage-key my_paper_v2 \
   --out outputs/paper_v2_review.html
 ```
-Passing `--baseline` compares every block against the previous review HTML and highlights version-to-version changes separately from the author's new-round edits (so `Copy for AI` only exports new edits and open comments). Optional `--bid-alias NEW_BID=OLD_BID` maps renumbered tables/figures across versions.
+Passing `--baseline` inherits prior `versionHistory` incrementally (without duplicating Base64 images), lets authors switch the comparison baseline to any previous version directly in the sidebar **Version** panel, supports local browser snapshots, and keeps previous-round diffs cleanly separated from new-round edits (so `Copy for AI` only exports new edits and open comments). Optional `--bid-alias NEW_BID=OLD_BID` maps renumbered tables/figures across versions.
 
 ### 5. Parse Exported JSON Backup Back into an AI Checklist
 ```powershell

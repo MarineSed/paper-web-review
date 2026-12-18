@@ -27,6 +27,20 @@
       </div>
     </div>
 
+    <div class="ctrl-box" id="version-box">
+      <div class="ctrl-label">Version / 版本管理</div>
+      <div class="ver-current" id="ver-current">v1</div>
+      <div class="ver-note" id="ver-note"></div>
+      <div class="ver-compare-wrap" id="ver-compare-wrap" style="display:none">
+        <label class="ver-sub" for="ver-compare-select">对比基准版本</label>
+        <select id="ver-compare-select" class="ver-select" onchange="selectBaselineVersion(this.value)"></select>
+      </div>
+      <div class="ver-snap-actions">
+        <button class="ui-btn ui-btn-full" onclick="saveLocalSnapshot()">+ 保存本地审阅快照</button>
+      </div>
+      <div class="ver-snap-list" id="ver-snap-list"></div>
+    </div>
+
     <div class="ctrl-box">
       <div class="ctrl-label">Review / 修改与批注</div>
       <button class="review-toggle" id="btn-review-mode" onclick="toggleReviewMode()">开启修改与批注模式</button>

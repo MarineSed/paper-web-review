@@ -11,8 +11,11 @@
 - **多源格式即插即用**：
   - **Markdown (`.md`)**：自动识别单语（中/英），或成对传入 `--input paper_en.md --zh paper_zh.md` 生成中英对照版。
   - **LaTeX (`.tex` / `sections/`)**：支持单文件或模块化章节目录 + `.bib` 参考文献 + `key_numbers.tex` 宏替换 + `zh_translation.json` 中文对照。
-  - **Word (`.docx`)**：支持单语或中英双语 Word 稿件导入，自动解析三线表并提取文档内嵌图片。
+  - **Word (`.docx`)**：支持单语或中英双语 Word 稿件导入，自动解析三线表、提取内嵌图片、**转换原生 OMML 公式**（`<m:oMath>` / `<m:oMathPara>` → LaTeX → 离线 MathML）、**识别既有修订痕迹**（`<w:ins>` / `<w:del>`，默认 `--docx-revisions track` 无缝对接网页修订对比）以及**导入 Word 既有批注**（含作者名 `Word · 作者`、引用片段与已解决状态，统一归类为 `其他` 标签）。
   - **旧版 HTML 无损升级**：传入旧版审阅 `.html` 即可无损套用新版主题与批注交互，完整保留正文、公式与 Base64 插图。
+- **内置网页版本管理（增量快照链 + 本地快照）**：
+  - 每次迭代传入 `--baseline <上一版.html>` 与 `--version-label` / `--version-note`，自动继承历史版本链（仅增量保存变动段落，绝不重复存图片）。
+  - 侧栏 **Version / 版本管理** 卡片支持一键下拉切换**任意历史版本**作为对比基准（例如在 v3 中自由切换看 `v3 vs v2` 或 `v3 vs v1`），并支持随时**保存/恢复本地审阅快照**。
 - **单文件便携分享**：默认将本地插图（PNG/JPG/SVG/WEBP）编码为 Base64 内嵌进单个 `.html` 文件，微信/邮件发送给合作者不丢图（可加 `--no-embed-images` 切换外链）。
 - **原生离线公式渲染**：检测到系统装有 `pandoc` 时自动批量将 LaTeX 数学公式编译为浏览器原生离线 MathML（无 CDN 依赖；未安装 Pandoc 时自动安全降级，不报错）。
 - **多模式与护眼阅读**：
@@ -43,12 +46,15 @@ paper-web-review/
 │   ├── config.py                # 批注标签体系与只读数据防覆盖护栏
 │   ├── schema.py                # 统一论文中间表示（PaperDocument IR）
 │   ├── math_renderer.py         # Pandoc 离线 MathML 渲染器（带安全降级）
+│   ├── versioning.py            # 多版本增量历史链与跨版本修订对比引擎
 │   ├── html_builder.py          # HTML5 模板装配、Base64 嵌图与旧版 HTML 无损升级
 │   ├── review_sync.py           # v1/v2 审阅备份 JSON 解析器
 │   └── adapters/
 │       ├── markdown_adapter.py  # Markdown 单语/双语适配器
 │       ├── latex_adapter.py     # LaTeX + BibTeX + 宏 + 中文 JSON 适配器
-│       ├── docx_adapter.py      # Word (.docx) 单语/双语适配器
+│       ├── docx_adapter.py      # Word (.docx) 单语/双语适配器（含 OMML/修订/批注）
+│       ├── docx_xml_utils.py    # OOXML 修订痕迹、comments.xml 批注与公式提取器
+│       ├── omml_converter.py    # 纯递归 OMML -> LaTeX 数学公式转换器
 │       └── json_adapter.py      # Paper IR JSON 适配器
 ├── templates/
 │   ├── shell.html               # HTML5 主框架
