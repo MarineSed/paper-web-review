@@ -1,0 +1,169 @@
+# Paper Web Review — 离线交互式论文审阅与批注工作台
+
+[English](./README.md) | **简体中文**
+
+一个零服务器、100% 离线、单文件便携的学术论文 HTML5 审阅工作台生成器。支持将 **Markdown**、**LaTeX**、**Word (`.docx`)** 或 **Paper IR JSON** 格式的学术论文（单语或中英双语）一键编译为可直接在浏览器中阅读、对照、修改、分类批注并回流给 AI 修订的交互式网页。
+
+---
+
+## 核心功能亮点
+
+- **多源格式即插即用**：
+  - **Markdown (`.md`)**：自动识别单语（中/英），或成对传入 `--input paper_en.md --zh paper_zh.md` 生成中英对照版。
+  - **LaTeX (`.tex` / `sections/`)**：支持单文件或模块化章节目录 + `.bib` 参考文献 + `key_numbers.tex` 宏替换 + `zh_translation.json` 中文对照。
+  - **Word (`.docx`)**：支持单语或中英双语 Word 稿件导入，自动解析三线表并提取文档内嵌图片。
+  - **旧版 HTML 无损升级**：传入旧版审阅 `.html` 即可无损套用新版主题与批注交互，完整保留正文、公式与 Base64 插图。
+- **单文件便携分享**：默认将本地插图（PNG/JPG/SVG/WEBP）编码为 Base64 内嵌进单个 `.html` 文件，微信/邮件发送给合作者不丢图（可加 `--no-embed-images` 切换外链）。
+- **原生离线公式渲染**：检测到系统装有 `pandoc` 时自动批量将 LaTeX 数学公式编译为浏览器原生离线 MathML（无 CDN 依赖；未安装 Pandoc 时自动安全降级，不报错）。
+- **多模式与护眼阅读**：
+  - 双语支持 **双栏对照 / 逐段对照 / 仅英文 / 仅中文** 4 种视图；单语自动采用整洁 A4 单栏排版。
+  - 侧栏一键切换 **☀ 明亮 / 📜 护眼米黄 / 🌙 暗色** 三套主题；点击打印或导出 PDF 时自动恢复纯白纸面。
+- **闭环「批注 → AI 修改」工作流**：
+  - 开启**修改与批注模式**后，双击任意段落即可直接编辑（内置 MathML 公式防误删保护），支持词/字级 **Track Changes 修订对比**。
+  - 划选任意句子或点击段落按钮即可添加带分类标签的批注：**语言润色 / 逻辑质疑 / 数据核对 / 格式调整 / 其他**。
+  - 右侧可折叠**审阅面板**支持按标签/待处理状态筛选、点击跳转并高亮定位；所有修改自动存入浏览器 `localStorage`。
+  - 点击 **`✨ 一键复制给 AI 修订`** 即可把全部直接修改与待处理批注（附带段落 ID `bid` 与引文片段）复制到剪贴板，粘贴给任意 AI 编程助手即可逐条精准回写源稿。
+  - 同时支持导出/导入 `.md` 报告与 `.json` 备份，并配套 `sync_review_notes.py` 解析为结构化修订清单。
+
+---
+
+## 目录结构
+
+```text
+paper-web-review/
+├── SKILL.md                     # 跨 Agent 标准技能规范（Antigravity / Codex / Claude Code 通用）
+├── README.md                    # 英文说明文档
+├── README_ZH.md                 # 中文说明文档（本文件）
+├── requirements.txt             # 依赖说明（核心功能仅需 Python 3.10+ 标准库）
+├── scripts/
+│   ├── build_review_page.py     # 命令行入口：论文源文件 -> 离线审阅 HTML5
+│   └── sync_review_notes.py     # 命令行入口：Revisions_Backup.json -> AI 修订任务清单
+├── src/
+│   ├── config.py                # 批注标签体系与只读数据防覆盖护栏
+│   ├── schema.py                # 统一论文中间表示（PaperDocument IR）
+│   ├── math_renderer.py         # Pandoc 离线 MathML 渲染器（带安全降级）
+│   ├── html_builder.py          # HTML5 模板装配、Base64 嵌图与旧版 HTML 无损升级
+│   ├── review_sync.py           # v1/v2 审阅备份 JSON 解析器
+│   └── adapters/
+│       ├── markdown_adapter.py  # Markdown 单语/双语适配器
+│       ├── latex_adapter.py     # LaTeX + BibTeX + 宏 + 中文 JSON 适配器
+│       ├── docx_adapter.py      # Word (.docx) 单语/双语适配器
+│       └── json_adapter.py      # Paper IR JSON 适配器
+├── templates/
+│   ├── shell.html               # HTML5 主框架
+│   ├── paper_review.css         # 明亮/护眼/暗色主题、双栏排版与打印样式
+│   └── paper_review.js          # 在线编辑、LCS Diff、分类批注、一键复制给 AI
+├── examples/
+│   ├── dummy_paper_en.md        # 通用合成示例论文（英文）
+│   ├── dummy_paper_zh.md        # 通用合成示例论文（中文）
+│   └── dummy_fig.svg            # 示例矢量插图
+└── tests/
+    └── test_paper_web_review.py # 端到端自动化单元测试
+```
+
+---
+
+## 环境依赖
+
+- **必需**：Python `3.10+`（Markdown / LaTeX / JSON / 旧版 HTML 升级全部仅依赖 Python 标准库，零外部包即可运行）。
+- **推荐（可选）**：[Pandoc](https://pandoc.org/)（用于将 `$...$` / `$$...$$` 编译为离线原生 MathML 公式）。
+- **按需（可选）**：`pip install python-docx`（仅在需要导入 `.docx` Word 论文时安装）。
+
+---
+
+## 安装与跨 Agent 使用
+
+本项目完全遵循开放的 **Agent Skills** 规范，可在 **Antigravity、Codex、Claude Code、Cursor** 等支持 `SKILL.md` 的 AI 助手中直接使用：
+
+### 方式 1：使用 `skills` CLI 一键安装
+```bash
+npx skills add MarineSed/paper-web-review
+```
+
+### 方式 2：手动 `git clone` 到对应 Agent 的技能目录
+```bash
+# Antigravity
+git clone https://github.com/MarineSed/paper-web-review.git ~/.gemini/config/skills/paper-web-review
+
+# Codex
+git clone https://github.com/MarineSed/paper-web-review.git ~/.codex/skills/paper-web-review
+
+# Claude Code
+git clone https://github.com/MarineSed/paper-web-review.git ~/.claude/skills/paper-web-review
+
+# 或放进单篇论文仓库的项目级目录，与合作者共享
+git clone https://github.com/MarineSed/paper-web-review.git .agents/skills/paper-web-review
+```
+
+安装后在任意论文项目中直接对 AI 说：
+- *“把这篇论文生成中英对照审阅网页，方便我批注修改。”*
+- *“用 `paper-web-review` 把这份 `.docx` 转成离线审阅网页。”*
+- *“根据我复制的批注 / 导出的 `Revisions_Backup.json` 修改原稿并重新生成网页。”*
+
+---
+
+## 命令行快速上手
+
+### 1. 用自带合成示例体验中英双语审阅网页
+```bash
+python scripts/build_review_page.py \
+  --input examples/dummy_paper_en.md \
+  --zh examples/dummy_paper_zh.md \
+  --out outputs/demo_bilingual_review.html
+```
+运行后直接在浏览器中双击打开 `outputs/demo_bilingual_review.html` 即可体验全部功能。
+
+### 2. 单语 Markdown（自动识别中/英文）
+```bash
+python scripts/build_review_page.py \
+  --input draft.md \
+  --out outputs/draft_review.html
+```
+
+### 3. 模块化 LaTeX 论文（支持 BibTeX、数值宏与中英对照 JSON）
+```bash
+python scripts/build_review_page.py \
+  --input manuscript/sections \
+  --bib manuscript/references.bib \
+  --macros manuscript/data_contract/key_numbers.tex \
+  --zh-json manuscript/data_contract/zh_translation.json \
+  --assets manuscript \
+  --out outputs/manuscript_review.html
+```
+
+### 4. Word (`.docx`) 论文（单语或中英双语）
+```bash
+# 单语 Word
+python scripts/build_review_page.py --input draft.docx --out outputs/draft_review.html
+
+# 双语 Word
+python scripts/build_review_page.py \
+  --input manuscript_en.docx \
+  --zh manuscript_zh.docx \
+  --out outputs/bilingual_docx_review.html
+```
+
+### 5. 将网页导出的 JSON 备份转为 AI 修订清单
+```bash
+python scripts/sync_review_notes.py \
+  --input Revisions_Backup.json \
+  --out outputs/revision_tasks.md
+```
+
+---
+
+## 网页端批注操作指南
+
+1. **切换阅读视图与护眼主题**：在左侧栏按需切换双栏/逐段/单语视图，以及明亮/护眼/暗色主题。
+2. **开启审阅模式**：点击左侧橙色按钮 **「开启修改与批注模式」**。
+3. **直接修改段落**：双击任意段落（或点击悬浮的 `✎ 修改`），修改后按 `Ctrl + Enter` 保存；打开 **「显示修订对比」** 可查看红删绿增的词/字级 Diff。
+4. **划词分类批注**：用鼠标拖选任意句子，点击弹出的 `+ 对选中文本添加批注`，选择标签（如 `逻辑质疑` / `语言润色`）并提交。
+5. **一键回流给 AI**：审阅完毕后，点击 **`✨ 一键复制给 AI 修订`** 粘贴到 AI 对话框，或点击 **「导出备份 (.json)」** 归档留存。
+
+---
+
+## 运行自动化测试
+
+```bash
+python -m unittest discover -s tests -v
+```

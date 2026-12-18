@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="{{HTML_LANG}}" data-mode="{{DEFAULT_MODE}}" data-theme="light" data-review="off" data-drawer="closed">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>{{PAGE_TITLE}}</title>
+<style>
+{{INLINE_CSS}}
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc" aria-label="Manuscript Outline and Controls">
+    <div class="toc-title">Outline / 目录</div>
+    <div class="toc-links">
+      {{TOC_HTML}}
+    </div>
+
+    {{MODE_SWITCHER_HTML}}
+
+    <div class="ctrl-box">
+      <div class="ctrl-label">Theme / 护眼主题</div>
+      <div class="theme-grid">
+        <button class="ui-btn active" data-set-theme="light" onclick="setTheme('light')">☀ 明亮</button>
+        <button class="ui-btn" data-set-theme="sepia" onclick="setTheme('sepia')">📜 护眼</button>
+        <button class="ui-btn" data-set-theme="dark" onclick="setTheme('dark')">🌙 暗色</button>
+      </div>
+    </div>
+
+    <div class="ctrl-box">
+      <div class="ctrl-label">Review / 修改与批注</div>
+      <button class="review-toggle" id="btn-review-mode" onclick="toggleReviewMode()">开启修改与批注模式</button>
+      <div class="rev-stats" id="rev-stats">已修改 0 处 · 批注 0 条</div>
+      <div class="rev-actions">
+        <button class="ui-btn" id="btn-diff-view" onclick="toggleDiffView()">显示修订对比</button>
+        <button class="ui-btn" id="btn-drawer" onclick="toggleDrawer()">审阅面板</button>
+        <button class="ui-btn ui-btn-full ui-btn-ai" onclick="copyForAI()">✨ 一键复制给 AI 修订</button>
+        <button class="ui-btn ui-btn-full" onclick="exportMarkdown()">导出修改与批注 (.md)</button>
+        <button class="ui-btn" onclick="exportJson()">导出备份 (.json)</button>
+        <button class="ui-btn" onclick="document.getElementById('import-file').click()">导入 (.json)</button>
+        <button class="ui-btn ui-btn-full ui-btn-danger" onclick="resetAll()">清空全部修改与批注</button>
+      </div>
+      <input type="file" id="import-file" accept=".json" style="display:none" onchange="importJson(event)"/>
+    </div>
+
+    <button class="print-btn" onclick="window.print()">Print / 打印或导出 PDF</button>
+  </nav>
+
+  <main class="paper">
+    {{BODY_HTML}}
+  </main>
+
+  <aside class="review-drawer" id="review-drawer" aria-label="Review Drawer">
+    <div class="drawer-hdr">
+      <h4>审阅与修订清单</h4>
+      <button class="drawer-close" onclick="toggleDrawer(false)" title="Close">&times;</button>
+    </div>
+    <div class="drawer-filters" id="drawer-filters"></div>
+    <div id="drawer-content"></div>
+  </aside>
+</div>
+
+<button id="sel-pill" onclick="annotateSelection()">+ 对选中文本添加批注</button>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script id="paper-config" type="application/json">{{CONFIG_JSON}}</script>
+<script>
+{{INLINE_JS}}
+</script>
+</body>
+</html>

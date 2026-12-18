@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 240" width="640" height="240">
+  <rect width="640" height="240" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+  <text x="320" y="28" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#0f172a">
+    Coffee Thermal Cooling Curves (Synthetic Demo Figure)
+  </text>
+  <line x1="70" y1="195" x2="590" y2="195" stroke="#334155" stroke-width="1.8"/>
+  <line x1="70" y1="50" x2="70" y2="195" stroke="#334155" stroke-width="1.8"/>
+  <path d="M 70 68 Q 210 115 360 155 T 580 182" fill="none" stroke="#0b5394" stroke-width="3"/>
+  <path d="M 70 68 Q 240 78 400 92 T 580 108" fill="none" stroke="#d97706" stroke-width="2.5" stroke-dasharray="6,4"/>
+  <text x="410" y="84" font-family="Arial, sans-serif" font-size="12" fill="#b45309">Vacuum insulated flask</text>
+  <text x="375" y="162" font-family="Arial, sans-serif" font-size="12" fill="#0b5394">Open ceramic mug</text>
+  <text x="330" y="224" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#475569">Elapsed Time t (min)</text>
+</svg>

@@ -1,0 +1,763 @@
+(function() {
+  const cfgEl = document.getElementById('paper-config');
+  const CFG = cfgEl ? JSON.parse(cfgEl.textContent) : {
+    storageKey: 'paper_web_review_default',
+    docTitle: 'Manuscript',
+    exportPrefix: 'Paper_Review',
+    isBilingual: true,
+    primaryLang: 'en',
+    defaultMode: 'side',
+    tags: [
+      { id: 'polish', label: '语言润色', color: '#0284c7' },
+      { id: 'logic', label: '逻辑质疑', color: '#dc2626' },
+      { id: 'data', label: '数据核对', color: '#d97706' },
+      { id: 'format', label: '格式调整', color: '#7c3aed' },
+      { id: 'other', label: '其他', color: '#475569' }
+    ]
+  };
+
+  const STORAGE_KEY = CFG.storageKey;
+  const TAG_MAP = {};
+  (CFG.tags || []).forEach(function(t) { TAG_MAP[t.id] = t; });
+
+  const state = {
+    mode: CFG.defaultMode || 'side',
+    theme: 'light',
+    review: false,
+    showDiff: false,
+    drawer: false,
+    drawerFilter: 'all', // 'all' | 'open' | 'edits' | tagId
+    edits: {},           // key -> { key, bid, lang, sec, origHtml, origText, newHtml, newText, ts }
+    comments: []         // { id, key, bid, lang, sec, tag, quote, text, status, ts }
+  };
+
+  const origCache = {};
+  let activeEditKey = null;
+  let pendingSel = null;
+  let toastTimer = null;
+
+  function slotKey(bid, lang) { return bid + '::' + lang; }
+
+  function tagInfo(tagId) {
+    return TAG_MAP[tagId] || TAG_MAP['other'] || { id: 'other', label: '其他', color: '#475569' };
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function() { el.classList.remove('show'); }, 2600);
+  }
+
+  function extractReadableText(rootEl) {
+    const clone = rootEl.cloneNode(true);
+    clone.querySelectorAll('math').forEach(function(m) {
+      const ann = m.querySelector('annotation');
+      const tok = ann ? ('$' + ann.textContent.trim() + '$') : m.textContent.trim();
+      m.replaceWith(document.createTextNode(tok));
+    });
+    return clone.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function(ch) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+    });
+  }
+
+  function tokenizeForDiff(text, lang) {
+    if (lang === 'zh') {
+      return text.match(/[A-Za-z0-9.\-_%]+|[\u4e00-\u9fff]|\s+|[^\sA-Za-z0-9\u4e00-\u9fff]/g) || [];
+    }
+    return text.match(/\S+|\s+/g) || [];
+  }
+
+  function computeDiffHtml(oldStr, newStr, lang) {
+    const a = tokenizeForDiff(oldStr, lang);
+    const b = tokenizeForDiff(newStr, lang);
+    const n = a.length, m = b.length;
+    if (n * m > 220000) {
+      return '<del class="d-del">' + escapeHtml(oldStr) + '</del> <ins class="d-ins">' + escapeHtml(newStr) + '</ins>';
+    }
+    const dp = Array.from({ length: n + 1 }, function() { return new Int32Array(m + 1); });
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        if (a[i] === b[j]) dp[i][j] = dp[i + 1][j + 1] + 1;
+        else dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+      }
+    }
+    const out = [];
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) {
+        out.push(escapeHtml(a[i]));
+        i++; j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        out.push('<del class="d-del">' + escapeHtml(a[i]) + '</del>');
+        i++;
+      } else {
+        out.push('<ins class="d-ins">' + escapeHtml(b[j]) + '</ins>');
+        j++;
+      }
+    }
+    while (i < n) out.push('<del class="d-del">' + escapeHtml(a[i++]) + '</del>');
+    while (j < m) out.push('<ins class="d-ins">' + escapeHtml(b[j++]) + '</ins>');
+    return out.join('');
+  }
+
+  function initSlots() {
+    document.querySelectorAll('.rev-slot').forEach(function(slot) {
+      const row = slot.closest('.rev-row');
+      const bid = row.getAttribute('data-bid');
+      const lang = slot.getAttribute('data-lang');
+      const key = slotKey(bid, lang);
+      const txtEl = slot.querySelector('.txt');
+      origCache[key] = {
+        html: txtEl.innerHTML,
+        text: extractReadableText(txtEl)
+      };
+      txtEl.addEventListener('dblclick', function() {
+        if (state.review) startEdit(bid, lang);
+      });
+    });
+  }
+
+  function saveStorage() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        mode: state.mode,
+        theme: state.theme,
+        review: state.review,
+        showDiff: state.showDiff,
+        edits: state.edits,
+        comments: state.comments
+      }));
+    } catch (e) {}
+  }
+
+  function loadStorage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (d.mode && (CFG.isBilingual || d.mode === CFG.primaryLang)) state.mode = d.mode;
+      if (d.theme) state.theme = d.theme;
+      if (typeof d.review === 'boolean') state.review = d.review;
+      if (typeof d.showDiff === 'boolean') state.showDiff = d.showDiff;
+      if (d.edits) state.edits = d.edits;
+      if (Array.isArray(d.comments)) {
+        state.comments = d.comments.map(function(c) {
+          return Object.assign({ tag: 'other', status: 'open' }, c);
+        });
+      }
+    } catch (e) {}
+  }
+
+  function renderAllSlots() {
+    document.querySelectorAll('.rev-slot').forEach(function(slot) {
+      const row = slot.closest('.rev-row');
+      const bid = row.getAttribute('data-bid');
+      const lang = slot.getAttribute('data-lang');
+      const key = slotKey(bid, lang);
+      const txtEl = slot.querySelector('.txt');
+
+      slot.querySelectorAll('.slot-toolbar, .edit-controls, .diff-preview, .cmt-thread, .cmt-composer').forEach(function(el) { el.remove(); });
+      slot.classList.remove('has-edit', 'has-comment', 'is-editing');
+
+      const ed = state.edits[key];
+      if (ed) {
+        txtEl.innerHTML = ed.newHtml;
+        slot.classList.add('has-edit');
+      } else if (origCache[key]) {
+        txtEl.innerHTML = origCache[key].html;
+      }
+
+      const cmts = state.comments.filter(function(c) { return c.key === key; });
+      if (cmts.length > 0) slot.classList.add('has-comment');
+
+      const tb = document.createElement('div');
+      tb.className = 'slot-toolbar';
+      if (ed) {
+        const bEd = document.createElement('button');
+        bEd.className = 'slot-pill edit-badge';
+        bEd.textContent = '已改';
+        bEd.title = '点击编辑此段';
+        bEd.onclick = function() { startEdit(bid, lang); };
+        tb.appendChild(bEd);
+      }
+      if (cmts.length > 0) {
+        const openN = cmts.filter(function(c) { return c.status !== 'resolved'; }).length;
+        const bC = document.createElement('button');
+        bC.className = 'slot-pill cmt-badge';
+        bC.textContent = '💬 ' + cmts.length + (openN < cmts.length ? ' (' + openN + '待定)' : '');
+        bC.onclick = function() { openCommentComposer(bid, lang, ''); };
+        tb.appendChild(bC);
+      }
+      const btnEdit = document.createElement('button');
+      btnEdit.className = 'slot-pill';
+      btnEdit.textContent = '✎ 修改';
+      btnEdit.onclick = function() { startEdit(bid, lang); };
+      tb.appendChild(btnEdit);
+
+      const btnCmt = document.createElement('button');
+      btnCmt.className = 'slot-pill';
+      btnCmt.textContent = '💬 批注';
+      btnCmt.onclick = function() { openCommentComposer(bid, lang, ''); };
+      tb.appendChild(btnCmt);
+
+      slot.appendChild(tb);
+
+      if (ed && state.showDiff) {
+        const dp = document.createElement('div');
+        dp.className = 'diff-preview';
+        dp.innerHTML = '<span class="diff-tag">修订对比</span>' + computeDiffHtml(ed.origText, ed.newText, lang);
+        slot.appendChild(dp);
+      }
+
+      if (cmts.length > 0) {
+        const thread = document.createElement('div');
+        thread.className = 'cmt-thread';
+        cmts.forEach(function(c) {
+          const ti = tagInfo(c.tag);
+          const card = document.createElement('div');
+          card.className = 'cmt-card' + (c.status === 'resolved' ? ' resolved' : '');
+          card.style.borderLeftColor = c.status === 'resolved' ? '#94a3b8' : ti.color;
+          let htmlStr =
+            '<div class="cmt-meta">' +
+              '<span><span class="tag-badge" style="background:' + ti.color + '">' + escapeHtml(ti.label) + '</span> · ' + escapeHtml(c.ts) + '</span>' +
+              '<span>' + (c.status === 'resolved' ? '已解决' : '待处理') + '</span>' +
+            '</div>';
+          if (c.quote) htmlStr += '<div class="cmt-quote">“' + escapeHtml(c.quote) + '”</div>';
+          htmlStr += '<div class="cmt-body">' + escapeHtml(c.text) + '</div>';
+          htmlStr += '<div class="cmt-btns"><button data-act="toggle">' + (c.status === 'resolved' ? '重开' : '标记已解决') + '</button><button data-act="edit">编辑</button><button class="del" data-act="del">删除</button></div>';
+          card.innerHTML = htmlStr;
+          card.querySelector('[data-act="toggle"]').onclick = function() {
+            c.status = (c.status === 'resolved') ? 'open' : 'resolved';
+            saveStorage(); renderAllSlots(); updateStatsAndDrawer();
+          };
+          card.querySelector('[data-act="edit"]').onclick = function() {
+            const updated = prompt('修改批注内容：', c.text);
+            if (updated !== null && updated.trim()) {
+              c.text = updated.trim();
+              saveStorage(); renderAllSlots(); updateStatsAndDrawer();
+            }
+          };
+          card.querySelector('[data-act="del"]').onclick = function() {
+            state.comments = state.comments.filter(function(x) { return x.id !== c.id; });
+            saveStorage(); renderAllSlots(); updateStatsAndDrawer();
+          };
+          thread.appendChild(card);
+        });
+        slot.appendChild(thread);
+      }
+    });
+  }
+
+  window.startEdit = function(bid, lang) {
+    if (activeEditKey) renderAllSlots();
+    const row = document.querySelector('.rev-row[data-bid="' + bid + '"]');
+    if (!row) return;
+    const slot = row.querySelector('.rev-slot[data-lang="' + lang + '"]');
+    if (!slot) return;
+    const txtEl = slot.querySelector('.txt');
+    const key = slotKey(bid, lang);
+    activeEditKey = key;
+
+    if (!state.review) toggleReviewMode(true);
+    slot.classList.add('is-editing');
+    txtEl.querySelectorAll('math').forEach(function(m) { m.setAttribute('contenteditable', 'false'); });
+    txtEl.setAttribute('contenteditable', 'true');
+    txtEl.focus();
+
+    const oldCtrl = slot.querySelector('.edit-controls');
+    if (oldCtrl) oldCtrl.remove();
+
+    const ctrl = document.createElement('div');
+    ctrl.className = 'edit-controls';
+    const bSave = document.createElement('button');
+    bSave.className = 'btn-save';
+    bSave.textContent = '✓ 保存修改';
+    bSave.onclick = function() { commitEdit(bid, lang); };
+
+    const bCancel = document.createElement('button');
+    bCancel.className = 'btn-cancel';
+    bCancel.textContent = '✕ 取消';
+    bCancel.onclick = function() {
+      txtEl.removeAttribute('contenteditable');
+      activeEditKey = null;
+      renderAllSlots();
+    };
+
+    const hint = document.createElement('span');
+    hint.className = 'edit-hint';
+    hint.textContent = 'Ctrl+Enter 保存 · Esc 取消';
+
+    ctrl.appendChild(bSave);
+    ctrl.appendChild(bCancel);
+    ctrl.appendChild(hint);
+
+    if (state.edits[key]) {
+      const bRev = document.createElement('button');
+      bRev.className = 'btn-revert';
+      bRev.textContent = '↺ 恢复原文';
+      bRev.onclick = function() {
+        delete state.edits[key];
+        activeEditKey = null;
+        saveStorage(); renderAllSlots(); updateStatsAndDrawer();
+      };
+      ctrl.appendChild(bRev);
+    }
+    txtEl.insertAdjacentElement('afterend', ctrl);
+
+    txtEl.onkeydown = function(ev) {
+      if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        commitEdit(bid, lang);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        txtEl.removeAttribute('contenteditable');
+        activeEditKey = null;
+        renderAllSlots();
+      }
+    };
+  };
+
+  function commitEdit(bid, lang) {
+    const row = document.querySelector('.rev-row[data-bid="' + bid + '"]');
+    const slot = row.querySelector('.rev-slot[data-lang="' + lang + '"]');
+    const txtEl = slot.querySelector('.txt');
+    const key = slotKey(bid, lang);
+    txtEl.removeAttribute('contenteditable');
+    txtEl.querySelectorAll('math').forEach(function(m) { m.removeAttribute('contenteditable'); });
+
+    const newHtml = txtEl.innerHTML;
+    const newText = extractReadableText(txtEl);
+    const orig = origCache[key];
+
+    if (newText === orig.text) {
+      delete state.edits[key];
+    } else {
+      state.edits[key] = {
+        key: key,
+        bid: bid,
+        lang: lang,
+        sec: row.getAttribute('data-sec') || bid,
+        origHtml: orig.html,
+        origText: orig.text,
+        newHtml: newHtml,
+        newText: newText,
+        ts: new Date().toLocaleString('zh-CN', { hour12: false })
+      };
+    }
+    activeEditKey = null;
+    saveStorage();
+    renderAllSlots();
+    updateStatsAndDrawer();
+  }
+
+  function openCommentComposer(bid, lang, quote) {
+    const row = document.querySelector('.rev-row[data-bid="' + bid + '"]');
+    if (!row) return;
+    const slot = row.querySelector('.rev-slot[data-lang="' + lang + '"]');
+    if (!slot) return;
+    if (!state.review) toggleReviewMode(true);
+    slot.querySelectorAll('.cmt-composer').forEach(function(x) { x.remove(); });
+
+    let selectedTag = (CFG.tags && CFG.tags[0]) ? CFG.tags[0].id : 'polish';
+    const comp = document.createElement('div');
+    comp.className = 'cmt-composer';
+
+    const tagPickerHtml = '<div class="tag-picker">' + (CFG.tags || []).map(function(t) {
+      const sel = t.id === selectedTag;
+      return '<button type="button" class="tag-chip' + (sel ? ' selected' : '') + '" data-tag="' + t.id + '"' +
+        (sel ? ' style="background:' + t.color + '"' : '') + '>' + escapeHtml(t.label) + '</button>';
+    }).join('') + '</div>';
+
+    comp.innerHTML =
+      (quote ? '<div class="cmt-quote">选中文本：“' + escapeHtml(quote) + '”</div>' : '') +
+      tagPickerHtml +
+      '<textarea placeholder="输入修改建议或审稿批注（Ctrl+Enter 快速提交）..."></textarea>' +
+      '<div class="cmt-composer-btns">' +
+        '<button type="button" class="btn-cancel">取消</button>' +
+        '<button type="button" class="btn-save">添加批注</button>' +
+      '</div>';
+
+    comp.querySelectorAll('.tag-chip').forEach(function(chip) {
+      chip.onclick = function() {
+        selectedTag = chip.getAttribute('data-tag');
+        comp.querySelectorAll('.tag-chip').forEach(function(other) {
+          const isSel = other.getAttribute('data-tag') === selectedTag;
+          other.classList.toggle('selected', isSel);
+          other.style.background = isSel ? tagInfo(selectedTag).color : '';
+        });
+      };
+    });
+
+    const ta = comp.querySelector('textarea');
+    comp.querySelector('.btn-cancel').onclick = function() { comp.remove(); };
+    comp.querySelector('.btn-save').onclick = function() {
+      const val = ta.value.trim();
+      if (!val) return;
+      state.comments.push({
+        id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        key: slotKey(bid, lang),
+        bid: bid,
+        lang: lang,
+        sec: row.getAttribute('data-sec') || bid,
+        tag: selectedTag,
+        quote: quote || '',
+        text: val,
+        status: 'open',
+        ts: new Date().toLocaleString('zh-CN', { hour12: false })
+      });
+      saveStorage();
+      renderAllSlots();
+      updateStatsAndDrawer();
+    };
+    ta.onkeydown = function(ev) {
+      if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        comp.querySelector('.btn-save').click();
+      } else if (ev.key === 'Escape') {
+        comp.remove();
+      }
+    };
+    slot.appendChild(comp);
+    ta.focus();
+  }
+
+  function renderDrawerFilters() {
+    const fc = document.getElementById('drawer-filters');
+    if (!fc) return;
+    const filters = [
+      { id: 'all', label: '全部' },
+      { id: 'open', label: '待处理' },
+      { id: 'edits', label: '仅修改' }
+    ].concat((CFG.tags || []).map(function(t) { return { id: t.id, label: t.label }; }));
+
+    fc.innerHTML = '';
+    filters.forEach(function(f) {
+      const btn = document.createElement('button');
+      btn.className = 'filter-chip' + (state.drawerFilter === f.id ? ' active' : '');
+      btn.textContent = f.label;
+      btn.onclick = function() {
+        state.drawerFilter = f.id;
+        updateStatsAndDrawer();
+      };
+      fc.appendChild(btn);
+    });
+  }
+
+  function updateStatsAndDrawer() {
+    const editsArr = Object.values(state.edits);
+    const nEdits = editsArr.length;
+    const nCmts = state.comments.length;
+    const nOpen = state.comments.filter(function(c) { return c.status !== 'resolved'; }).length;
+    document.getElementById('rev-stats').textContent =
+      '已修改 ' + nEdits + ' 处 · 批注 ' + nCmts + ' 条' + (nCmts > 0 ? ' (' + nOpen + '待处理)' : '');
+    document.getElementById('btn-drawer').textContent = '审阅面板 (' + (nEdits + nCmts) + ')';
+
+    renderDrawerFilters();
+    const dc = document.getElementById('drawer-content');
+    if (nEdits === 0 && nCmts === 0) {
+      dc.innerHTML = '<div class="drawer-empty">尚无修改或批注。<br/>开启左侧“修改与批注模式”后，点击或双击任意段落即可修改，或划选文本添加分类批注。</div>';
+      return;
+    }
+
+    const f = state.drawerFilter;
+    const showEdits = (f === 'all' || f === 'edits');
+    const filteredCmts = state.comments.filter(function(c) {
+      if (f === 'all') return true;
+      if (f === 'open') return c.status !== 'resolved';
+      if (f === 'edits') return false;
+      return (c.tag || 'other') === f;
+    });
+
+    dc.innerHTML = '';
+    let rendered = 0;
+
+    if (showEdits) {
+      editsArr.forEach(function(ed) {
+        rendered++;
+        const item = document.createElement('div');
+        item.className = 'drawer-item';
+        item.innerHTML =
+          '<div class="drawer-item-loc">✎ [修改 · ' + ed.lang.toUpperCase() + '] ' + escapeHtml(ed.sec) + '</div>' +
+          '<div class="drawer-item-txt">' + computeDiffHtml(ed.origText, ed.newText, ed.lang) + '</div>';
+        item.onclick = function() { jumpToSlot(ed.bid, ed.lang); };
+        dc.appendChild(item);
+      });
+    }
+
+    filteredCmts.forEach(function(c) {
+      rendered++;
+      const ti = tagInfo(c.tag);
+      const item = document.createElement('div');
+      item.className = 'drawer-item';
+      item.innerHTML =
+        '<div class="drawer-item-loc">' +
+          '<span class="tag-badge" style="background:' + ti.color + '">' + escapeHtml(ti.label) + '</span>' +
+          '<span>[' + c.lang.toUpperCase() + ' · ' + (c.status === 'resolved' ? '已解决' : '待处理') + '] ' + escapeHtml(c.sec) + '</span>' +
+        '</div>' +
+        (c.quote ? '<div class="cmt-quote">“' + escapeHtml(c.quote) + '”</div>' : '') +
+        '<div class="drawer-item-txt">' + escapeHtml(c.text) + '</div>';
+      item.onclick = function() { jumpToSlot(c.bid, c.lang); };
+      dc.appendChild(item);
+    });
+
+    if (rendered === 0) {
+      dc.innerHTML = '<div class="drawer-empty">当前筛选条件下暂无条目。</div>';
+    }
+  }
+
+  function jumpToSlot(bid, lang) {
+    const row = document.querySelector('.rev-row[data-bid="' + bid + '"]');
+    if (!row) return;
+    const slot = row.querySelector('.rev-slot[data-lang="' + lang + '"]') || row;
+    slot.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    slot.classList.remove('rev-flash');
+    void slot.offsetWidth;
+    slot.classList.add('rev-flash');
+  }
+
+  const selPill = document.getElementById('sel-pill');
+  document.addEventListener('mouseup', function(ev) {
+    if (!state.review) { selPill.style.display = 'none'; return; }
+    if (ev.target && ev.target.closest && ev.target.closest('#sel-pill, .cmt-composer, .edit-controls')) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) { selPill.style.display = 'none'; return; }
+    const q = sel.toString().trim();
+    if (q.length < 2) { selPill.style.display = 'none'; return; }
+    const anchorEl = sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+    const slot = anchorEl && anchorEl.closest ? anchorEl.closest('.rev-slot') : null;
+    if (!slot || slot.classList.contains('is-editing')) { selPill.style.display = 'none'; return; }
+    const row = slot.closest('.rev-row');
+    pendingSel = {
+      bid: row.getAttribute('data-bid'),
+      lang: slot.getAttribute('data-lang'),
+      quote: q.slice(0, 260)
+    };
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    selPill.style.left = Math.max(12, Math.min(window.innerWidth - 180, rect.left + rect.width / 2 - 75)) + 'px';
+    selPill.style.top = Math.max(10, rect.top - 36) + 'px';
+    selPill.style.display = 'block';
+  });
+
+  window.annotateSelection = function() {
+    selPill.style.display = 'none';
+    if (!pendingSel) return;
+    openCommentComposer(pendingSel.bid, pendingSel.lang, pendingSel.quote);
+    pendingSel = null;
+  };
+
+  window.setMode = function(m) {
+    state.mode = m;
+    document.documentElement.setAttribute('data-mode', m);
+    document.querySelectorAll('.mode-grid .ui-btn').forEach(function(btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-set-mode') === m);
+    });
+    saveStorage();
+  };
+
+  window.setTheme = function(t) {
+    state.theme = t;
+    document.documentElement.setAttribute('data-theme', t);
+    document.querySelectorAll('.theme-grid .ui-btn').forEach(function(btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-set-theme') === t);
+    });
+    saveStorage();
+  };
+
+  window.toggleReviewMode = function(force) {
+    state.review = typeof force === 'boolean' ? force : !state.review;
+    document.documentElement.setAttribute('data-review', state.review ? 'on' : 'off');
+    document.getElementById('btn-review-mode').textContent = state.review ? '修改与批注模式：已开启 ✓' : '开启修改与批注模式';
+    if (!state.review) selPill.style.display = 'none';
+    saveStorage();
+  };
+
+  window.toggleDiffView = function() {
+    state.showDiff = !state.showDiff;
+    document.getElementById('btn-diff-view').classList.toggle('active', state.showDiff);
+    saveStorage();
+    renderAllSlots();
+  };
+
+  window.toggleDrawer = function(force) {
+    state.drawer = typeof force === 'boolean' ? force : !state.drawer;
+    document.documentElement.setAttribute('data-drawer', state.drawer ? 'open' : 'closed');
+    document.getElementById('btn-drawer').classList.toggle('active', state.drawer);
+    updateStatsAndDrawer();
+  };
+
+  function buildMarkdownReport(forAI) {
+    const edits = Object.values(state.edits);
+    const cmts = forAI
+      ? state.comments.filter(function(c) { return c.status !== 'resolved'; })
+      : state.comments;
+
+    const lines = [];
+    if (forAI) {
+      lines.push('请根据以下我在论文网页审阅器中整理的直接修改与待处理批注，逐条核查并同步修订论文源文件（如双语请保持中英文一致），完成后重新生成审阅网页并汇报修改摘要：', '');
+    }
+    lines.push(
+      '# ' + CFG.docTitle + ' — 审阅与修改记录',
+      '',
+      '- 导出时间：' + new Date().toLocaleString('zh-CN', { hour12: false }),
+      '- 文本修改：' + edits.length + ' 处',
+      '- 审稿批注：' + cmts.length + ' 条' + (forAI ? '（仅含待处理项）' : ''),
+      '',
+      '---',
+      '',
+      '## 一、文本直接修改（原文 vs 修改后）',
+      ''
+    );
+    if (edits.length === 0) lines.push('（无文本修改）', '');
+    edits.forEach(function(ed, idx) {
+      lines.push('### ' + (idx + 1) + '. [' + ed.lang.toUpperCase() + '] ' + ed.sec + ' (`' + ed.bid + '`)');
+      lines.push('- **原文：** ' + ed.origText);
+      lines.push('- **修改后：** ' + ed.newText);
+      lines.push('');
+    });
+    lines.push('---', '', '## 二、分类批注清单', '');
+    if (cmts.length === 0) lines.push('（无批注）', '');
+    cmts.forEach(function(c, idx) {
+      const ti = tagInfo(c.tag);
+      lines.push(
+        '### ' + (idx + 1) + '. [' + ti.label + ' · ' + c.lang.toUpperCase() + ' · ' + (c.status === 'resolved' ? '已解决' : '待处理') + '] ' + c.sec + ' (`' + c.bid + '`)'
+      );
+      if (c.quote) lines.push('- **引用片段：** ' + c.quote);
+      lines.push('- **批注意见：** ' + c.text);
+      lines.push('');
+    });
+    return lines.join('\n');
+  }
+
+  function copyTextRobust(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function() {
+        return legacyCopy(text);
+      });
+    }
+    return legacyCopy(text);
+  }
+
+  function legacyCopy(text) {
+    return new Promise(function(resolve, reject) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        resolve();
+      } catch (err) {
+        reject(err);
+      } finally {
+        ta.remove();
+      }
+    });
+  }
+
+  window.copyForAI = function() {
+    const edits = Object.values(state.edits);
+    const openCmts = state.comments.filter(function(c) { return c.status !== 'resolved'; });
+    if (edits.length === 0 && openCmts.length === 0) {
+      showToast('当前没有待处理的修改或批注');
+      return;
+    }
+    const md = buildMarkdownReport(true);
+    copyTextRobust(md).then(function() {
+      showToast('已复制 ' + edits.length + ' 处修改 + ' + openCmts.length + ' 条待处理批注，可直接粘贴给 AI！');
+    }).catch(function() {
+      exportMarkdown();
+      showToast('剪贴板受限，已自动导出 .md 文件');
+    });
+  };
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  window.exportMarkdown = function() {
+    if (Object.keys(state.edits).length === 0 && state.comments.length === 0) {
+      showToast('当前还没有任何修改或批注');
+      return;
+    }
+    downloadFile(CFG.exportPrefix + '_Revisions_and_Comments.md', buildMarkdownReport(false), 'text/markdown;charset=utf-8');
+  };
+
+  window.exportJson = function() {
+    const payload = {
+      schema: 'paper_web_review_v2',
+      docTitle: CFG.docTitle,
+      storageKey: STORAGE_KEY,
+      exportedAt: new Date().toISOString(),
+      edits: state.edits,
+      comments: state.comments
+    };
+    downloadFile(CFG.exportPrefix + '_Revisions_Backup.json', JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+  };
+
+  window.importJson = function(ev) {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function() {
+      try {
+        const data = JSON.parse(reader.result);
+        if (data.edits) state.edits = data.edits;
+        if (Array.isArray(data.comments)) {
+          state.comments = data.comments.map(function(c) {
+            return Object.assign({ tag: 'other', status: 'open' }, c);
+          });
+        }
+        saveStorage();
+        renderAllSlots();
+        updateStatsAndDrawer();
+        toggleDrawer(true);
+        showToast('成功导入 ' + Object.keys(state.edits).length + ' 处修改和 ' + state.comments.length + ' 条批注');
+      } catch (err) {
+        alert('导入失败：JSON 格式无效。');
+      }
+      ev.target.value = '';
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  window.resetAll = function() {
+    if (Object.keys(state.edits).length === 0 && state.comments.length === 0) return;
+    if (!confirm('确认清空当前浏览器保存的全部修改与批注记录？此操作不可撤销。')) return;
+    state.edits = {};
+    state.comments = [];
+    activeEditKey = null;
+    saveStorage();
+    renderAllSlots();
+    updateStatsAndDrawer();
+    showToast('已清空全部修改与批注');
+  };
+
+  initSlots();
+  loadStorage();
+  setMode(state.mode);
+  setTheme(state.theme);
+  toggleReviewMode(state.review);
+  document.getElementById('btn-diff-view').classList.toggle('active', state.showDiff);
+  renderAllSlots();
+  updateStatsAndDrawer();
+  if (Object.keys(state.edits).length > 0 || state.comments.length > 0) {
+    toggleDrawer(true);
+  }
+})();

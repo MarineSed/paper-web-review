@@ -1,0 +1,6 @@
+# Core engine (Markdown, LaTeX, JSON -> offline HTML5) uses Python 3.10+ standard library only.
+# Optional packages:
+python-docx>=1.1.0  # Required only for Word (.docx) import adapter
+
+# External optional binary:
+# pandoc >= 2.19    # Recommended for native offline HTML5 MathML equation rendering
