@@ -104,14 +104,14 @@ git clone https://github.com/MarineSed/paper-web-review.git .agents/skills/paper
 
 ## 命令行快速上手
 
-### 1. 用自带合成示例体验中英双语审阅网页
+### 1. 生成可双击打开预览的示例网页（中英双语）
 ```bash
 python scripts/build_review_page.py \
   --input examples/dummy_paper_en.md \
   --zh examples/dummy_paper_zh.md \
-  --out outputs/demo_bilingual_review.html
+  --out examples/demo_bilingual_preview.html
 ```
-运行后直接在浏览器中双击打开 `outputs/demo_bilingual_review.html` 即可体验全部功能。
+运行后直接在文件管理器中双击打开 `examples/demo_bilingual_preview.html` 即可在浏览器中体验全部功能（无需启动服务器；`examples/*_preview.html` 已被 `.gitignore` 忽略，不会污染 Git 仓库）。
 
 ### 2. 单语 Markdown（自动识别中/英文）
 ```bash
@@ -167,3 +167,4 @@ python scripts/sync_review_notes.py \
 ```bash
 python -m unittest discover -s tests -v
 ```
+> **说明**：单元测试用于快速验证所有输入适配器、只读防覆盖护栏、Base64 嵌图与批注回流解析是否正常；测试产物写在系统临时目录中并在结束后自动清理，不会残留文件。如果想生成可双击查看的演示网页，请运行上方 **命令行快速上手 第 1 步**。

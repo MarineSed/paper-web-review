@@ -39,13 +39,14 @@ paper-web-review/
 
 ## Quick Start
 
-### 1. Build a Bilingual Review Page from the Bundled Dummy Paper
-```powershell
-python scripts/build_review_page.py `
-  --input examples/dummy_paper_en.md `
-  --zh examples/dummy_paper_zh.md `
-  --out examples/dummy_bilingual_preview.html
+### 1. Build & Preview a Bilingual Demo Page (Open Directly in Browser)
+```bash
+python scripts/build_review_page.py \
+  --input examples/dummy_paper_en.md \
+  --zh examples/dummy_paper_zh.md \
+  --out examples/demo_bilingual_preview.html
 ```
+Double-click `examples/demo_bilingual_preview.html` to open it in any browser (no server required; `examples/*_preview.html` is ignored by `.gitignore`).
 
 ### 2. Build from a Word (`.docx`) File
 ```powershell
@@ -69,6 +70,7 @@ python scripts/sync_review_notes.py --input Revisions_Backup.json --out outputs/
 ```
 
 ## Running Unit Tests
-```powershell
+```bash
 python -m unittest discover -s tests -v
 ```
+> **Note:** Unit tests verify all adapters, guardrails, and review sync logic inside temporary directories that are automatically deleted on completion. To generate a persistent HTML file you can open in a browser, run **Quick Start #1** above.
