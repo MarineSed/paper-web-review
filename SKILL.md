@@ -66,12 +66,18 @@ python "<SKILL_DIR>/scripts/build_review_page.py" \
   --input manuscript_en.docx --zh manuscript_zh.docx \
   --out outputs/docx_review.html
 
-# 5. Lossless upgrade of an older review HTML file
+# 5. Lossless upgrade of an older review HTML file (with optional baseline diff)
 python "<SKILL_DIR>/scripts/build_review_page.py" \
-  --input path/to/old_preview.html --out outputs/upgraded_review.html
+  --input path/to/revised_preview.html \
+  --baseline path/to/previous_preview.html \
+  --storage-key my_paper_v2 \
+  --out outputs/revised_review_v2.html
 ```
 
-**Versioned Storage Key Tip**: When rebuilding a major new revision round (e.g., `v2` or `20261218`), pass `--storage-key my_paper_v2` if you want a fresh browser annotation slate, or keep the same key to retain prior annotations in `localStorage`.
+**Version-to-Version Track Changes (`--baseline`)**: Whenever rebuilding a revised webpage after applying edits/annotations, pass `--baseline <previous_review.html>` and a fresh `--storage-key` (plus optional repeatable `--bid-alias NEW_BID=OLD_BID` if any table/figure ID was renumbered). The builder automatically compares each `[bid]` slot against the previous HTML and embeds a read-only `baselineOrigHtml` layer so:
+- Clicking **"显示修订对比"** immediately highlights every word/character changed from the previous version (auto-enabled by default; pass `--no-auto-diff` to start collapsed), while keeping the author's **new-round edits** (`state.edits`) cleanly separated from **previous-round baseline changes** (`baselineDiffs`).
+- **`✨ 一键复制给 AI 修订`** exports ONLY the author's new edits and open comments from the current round — never re-sending already-applied baseline revisions.
+- Authors can click **`↶ 还原为上一版`** on any changed paragraph to reject a revision and record it as a new-round edit.
 
 ### Stage 2: Author Reviews & Annotates in Browser
 Remind the user they can:
@@ -89,7 +95,7 @@ When the user provides a `*_Revisions_Backup.json` file (or pastes the copied AI
    ```
 2. Map each `[bid]` (`data-bid` anchor) and quoted span back to the exact paragraph in the source file(s) (`.md`, `.tex`, `zh_translation.json`, etc.).
 3. Apply revisions cleanly, keeping EN/ZH translations and quantitative numbers strictly synchronized.
-4. Rebuild the review HTML page (Stage 1) and report a concise change table summarizing every addressed edit and annotation.
+4. Rebuild the review HTML page (Stage 1) as a **new versioned filename** while passing `--baseline <previous_review.html>` and a new `--storage-key` (never overwriting the previous review HTML), so the author can immediately inspect every change in **"显示修订对比"** and the **"版本变更"** drawer filter, then report a concise change table summarizing every addressed edit and annotation.
 
 ---
 

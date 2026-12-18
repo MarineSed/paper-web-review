@@ -20,6 +20,7 @@
   - 侧栏一键切换 **☀ 明亮 / 📜 护眼米黄 / 🌙 暗色** 三套主题；点击打印或导出 PDF 时自动恢复纯白纸面。
 - **闭环「批注 → AI 修改」工作流**：
   - 开启**修改与批注模式**后，双击任意段落即可直接编辑（内置 MathML 公式防误删保护），支持词/字级 **Track Changes 修订对比**。
+  - **跨版本自动修订对比（`--baseline`）**：AI 修订并生成新版网页时传入 `--baseline <上一版.html>`，网页自动将“相对上一版的版本变更”与“本轮新修改/新批注”分层管理——打开 **显示修订对比** 即可一眼查看所有改动，支持单段 **`↶ 还原为上一版`**，且 **`✨ 一键复制给 AI 修订`** 仅导出本轮新增意见，不会重复发送旧修订。
   - 划选任意句子或点击段落按钮即可添加带分类标签的批注：**语言润色 / 逻辑质疑 / 数据核对 / 格式调整 / 其他**。
   - 右侧可折叠**审阅面板**支持按标签/待处理状态筛选、点击跳转并高亮定位；所有修改自动存入浏览器 `localStorage`。
   - 点击 **`✨ 一键复制给 AI 修订`** 即可把全部直接修改与待处理批注（附带段落 ID `bid` 与引文片段）复制到剪贴板，粘贴给任意 AI 编程助手即可逐条精准回写源稿。
@@ -113,11 +114,13 @@ python scripts/build_review_page.py \
 ```
 运行后直接在文件管理器中双击打开 `examples/demo_bilingual_preview.html` 即可在浏览器中体验全部功能（无需启动服务器；`examples/*_preview.html` 已被 `.gitignore` 忽略，不会污染 Git 仓库）。
 
-### 2. 单语 Markdown（自动识别中/英文）
+### 2. 单语 Markdown（自动识别中/英文）与跨版本对比（`--baseline`）
 ```bash
 python scripts/build_review_page.py \
-  --input draft.md \
-  --out outputs/draft_review.html
+  --input draft_v2.md \
+  --baseline outputs/draft_v1_review.html \
+  --storage-key draft_v2 \
+  --out outputs/draft_v2_review.html
 ```
 
 ### 3. 模块化 LaTeX 论文（支持 BibTeX、数值宏与中英对照 JSON）

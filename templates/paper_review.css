@@ -19,6 +19,9 @@
   --review-accent: #d97706;
   --review-bg: #fffbeb;
   --review-ink: #92400e;
+  --base-accent: #0f766e;
+  --base-bg: #f0fdfa;
+  --base-ink: #115e59;
   --slot-hover: #fafcff;
   --edit-bg: #fffef5;
   --edited-bg: #fffcf3;
@@ -54,6 +57,9 @@ html[data-theme="sepia"] {
   --btn-text: #463728;
   --btn-border: #cbbca3;
   --slot-hover: #f5edd9;
+  --base-accent: #2f6f5e;
+  --base-bg: #edf4ef;
+  --base-ink: #24574a;
   --edit-bg: #fff9e6;
   --edited-bg: #fbf2db;
   --diff-bg: #f2e8d4;
@@ -84,6 +90,9 @@ html[data-theme="dark"] {
   --review-accent: #f59e0b;
   --review-bg: #362814;
   --review-ink: #fcd34d;
+  --base-accent: #2dd4bf;
+  --base-bg: #132e2e;
+  --base-ink: #99f6e4;
   --slot-hover: #1d2a40;
   --edit-bg: #262519;
   --edited-bg: #24231b;
@@ -405,6 +414,7 @@ html[data-mode="zh"] .en-col, html[data-mode="zh"] .en { display: none !importan
 html[data-review="on"] .rev-slot { padding: 4px 6px; margin: -4px -6px; }
 html[data-review="on"] .rev-slot:hover { background: var(--slot-hover); box-shadow: inset 0 0 0 1px var(--btn-border); }
 .rev-slot.is-editing { background: var(--edit-bg) !important; box-shadow: inset 0 0 0 2px var(--review-accent) !important; padding: 6px 8px !important; }
+.rev-slot.has-baseline { border-left: 3px solid var(--base-accent); padding-left: 8px; background: var(--base-bg); }
 .rev-slot.has-edit { border-left: 3px solid var(--review-accent) !important; padding-left: 8px !important; background: var(--edited-bg); }
 .rev-slot.has-comment { box-shadow: inset 0 -2px 0 0 var(--cmt-accent); }
 .rev-flash { animation: flashPulse 1.5s ease; }
@@ -424,6 +434,7 @@ html[data-review="on"] .rev-slot:hover { background: var(--slot-hover); box-shad
 }
 html[data-review="on"] .rev-slot:hover .slot-toolbar,
 html[data-review="on"] .rev-slot.is-editing .slot-toolbar,
+.rev-slot.has-baseline .slot-toolbar,
 .rev-slot.has-edit .slot-toolbar,
 .rev-slot.has-comment .slot-toolbar { display: flex; }
 
@@ -439,6 +450,7 @@ html[data-review="on"] .rev-slot.is-editing .slot-toolbar,
   line-height: 1.5;
 }
 .slot-pill:hover { border-color: var(--accent); color: var(--accent); }
+.slot-pill.base-badge { background: var(--base-bg); border-color: var(--base-accent); color: var(--base-ink); font-weight: 600; }
 .slot-pill.edit-badge { background: var(--review-bg); border-color: var(--review-accent); color: var(--review-ink); font-weight: 600; }
 .slot-pill.cmt-badge { background: var(--accent-soft); border-color: var(--cmt-accent); color: var(--cmt-accent); font-weight: 600; }
 
@@ -474,6 +486,7 @@ html[data-review="on"] .rev-slot.is-editing .slot-toolbar,
   line-height: 1.55;
   color: var(--ink);
 }
+.diff-preview.diff-baseline { border-left: 3px solid var(--base-accent); }
 .diff-tag {
   display: inline-block;
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -483,6 +496,8 @@ html[data-review="on"] .rev-slot.is-editing .slot-toolbar,
   margin-right: 6px;
   text-transform: uppercase;
 }
+.diff-tag.diff-tag-base { color: var(--base-ink); }
+.drawer-item-loc.loc-base { color: var(--base-ink); }
 del.d-del { background: var(--del-bg); color: var(--del-ink); text-decoration: line-through; padding: 0 2px; border-radius: 2px; }
 ins.d-ins { background: var(--ins-bg); color: var(--ins-ink); text-decoration: underline; padding: 0 2px; border-radius: 2px; }
 

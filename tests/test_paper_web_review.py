@@ -240,6 +240,95 @@ class TestPaperWebReview(unittest.TestCase):
             self.assertIn("setTheme('dark')", out_txt)
             self.assertIn("语言润色", out_txt)
 
+    def test_baseline_diff_tracks_only_changed_slots_and_protects_baseline(self) -> None:
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            v1_en = tdir / "v1_en.md"
+            v1_zh = tdir / "v1_zh.md"
+            v2_en = tdir / "v2_en.md"
+            v2_zh = tdir / "v2_zh.md"
+
+            v1_en.write_text("# Demo\n\n## 1. Intro\n\nBurial gradually erodes variance.\n\nSecond paragraph stays identical.\n", encoding="utf-8")
+            v1_zh.write_text("# 演示\n\n## 1. 引言\n\n埋藏作用逐步侵蚀方差。\n\n第二段保持完全不变。\n", encoding="utf-8")
+            v2_en.write_text("# Demo\n\n## 1. Intro\n\nBurial gradually diminishes variance.\n\nSecond paragraph stays identical.\n", encoding="utf-8")
+            v2_zh.write_text("# 演示\n\n## 1. 引言\n\n埋藏作用逐步削弱方差。\n\n第二段保持完全不变。\n", encoding="utf-8")
+
+            v1_html = tdir / "v1_review.html"
+            v2_html = tdir / "v2_review.html"
+            self.assertEqual(build_cli_main(["--input", str(v1_en), "--zh", str(v1_zh), "--out", str(v1_html)]), 0)
+
+            # Baseline HTML must be protected against accidental overwrite
+            with self.assertRaises(PermissionError):
+                build_cli_main(["--input", str(v2_en), "--zh", str(v2_zh), "--baseline", str(v1_html), "--out", str(v1_html)])
+
+            rc = build_cli_main([
+                "--input", str(v2_en),
+                "--zh", str(v2_zh),
+                "--baseline", str(v1_html),
+                "--storage-key", "demo_v2",
+                "--out", str(v2_html),
+            ])
+            self.assertEqual(rc, 0)
+
+            out_txt = v2_html.read_text(encoding="utf-8")
+            m_cfg = re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', out_txt, re.S)
+            self.assertIsNotNone(m_cfg)
+            cfg = json.loads(m_cfg.group(1))
+            self.assertTrue(cfg["defaultShowDiff"])
+            base_map = cfg.get("baselineOrigHtml", {})
+            self.assertEqual(len(base_map), 2)
+            self.assertTrue(any("erodes" in v for v in base_map.values()))
+            self.assertTrue(any("侵蚀" in v for v in base_map.values()))
+            self.assertFalse(any("Second paragraph" in v or "第二段" in v for v in base_map.values()))
+
+    def test_html_upgrade_with_baseline_and_bid_alias(self) -> None:
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            v1_html = tdir / "old_review.html"
+            v2_raw = tdir / "new_raw.html"
+            v2_out = tdir / "new_review.html"
+
+            v1_html.write_text(
+                '<!DOCTYPE html><html><head><title>Paper</title></head><body><main class="paper">'
+                '<div class="bi-row rev-row" data-bid="p1"><div class="en-col rev-slot" data-lang="en"><p class="txt">Unchanged.</p></div>'
+                '<div class="zh-col rev-slot" data-lang="zh"><p class="txt">未改动。</p></div></div>'
+                '<div class="bi-row rev-row" data-bid="table-s3-cap"><div class="en-col rev-slot" data-lang="en"><div class="txt">Table S3. Proxy types.</div></div>'
+                '<div class="zh-col rev-slot" data-lang="zh"><div class="txt">表 S3. 代用指标类型。</div></div></div>'
+                "</main></body></html>",
+                encoding="utf-8",
+            )
+            v2_raw.write_text(
+                '<!DOCTYPE html><html><head><title>Paper</title></head><body><main class="paper">'
+                '<div class="bi-row rev-row" data-bid="p1"><div class="en-col rev-slot" data-lang="en"><p class="txt">Unchanged.</p></div>'
+                '<div class="zh-col rev-slot" data-lang="zh"><p class="txt">未改动。</p></div></div>'
+                '<div class="bi-row rev-row" data-bid="table3-cap"><div class="en-col rev-slot" data-lang="en"><div class="txt">Table 3. Proxy types.</div></div>'
+                '<div class="zh-col rev-slot" data-lang="zh"><div class="txt">表 3. 代用指标类型。</div></div></div>'
+                "</main></body></html>",
+                encoding="utf-8",
+            )
+
+            rc = build_cli_main([
+                "--input", str(v2_raw),
+                "--baseline", str(v1_html),
+                "--bid-alias", "table3-cap=table-s3-cap",
+                "--storage-key", "paper_v2",
+                "--out", str(v2_out),
+            ])
+            self.assertEqual(rc, 0)
+            out_txt = v2_out.read_text(encoding="utf-8")
+            m_cfg = re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', out_txt, re.S)
+            cfg = json.loads(m_cfg.group(1))
+            base_map = cfg["baselineOrigHtml"]
+            self.assertEqual(sorted(base_map.keys()), ["table3-cap::en", "table3-cap::zh"])
+            self.assertIn("Table S3.", base_map["table3-cap::en"])
+            self.assertIn("表 S3.", base_map["table3-cap::zh"])
+            self.assertIn("baselineDiffs", out_txt)
+            self.assertIn("相对上一版修订", out_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

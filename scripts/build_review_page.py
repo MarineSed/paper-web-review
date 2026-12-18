@@ -69,10 +69,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--format", "-f", choices=("auto", "markdown", "latex", "docx", "json", "html"), default="auto")
     parser.add_argument("--out", "-o", required=True, help="Output HTML path (e.g., outputs/paper_review.html).")
     parser.add_argument("--storage-key", help="Optional localStorage key for isolating browser review state.")
+    parser.add_argument("--baseline", help="Optional previous review HTML for automatic version-to-version Track Changes diff.")
+    parser.add_argument(
+        "--bid-alias",
+        action="append",
+        default=[],
+        help="Optional repeatable NEW_BID=OLD_BID mapping when a block ID was renamed/renumbered (e.g. table3-cap=table-s3-cap).",
+    )
+    parser.add_argument("--no-auto-diff", action="store_true", help="Do not open Track Changes diff automatically when --baseline is provided.")
     parser.add_argument("--no-embed-images", action="store_true", help="Keep relative image URLs instead of Base64 embedding.")
     parser.add_argument("--no-pandoc", action="store_true", help="Skip Pandoc MathML rendering and use lightweight fallback.")
     parser.add_argument("--dump-ir", help="Optional path to save the intermediate PaperDocument JSON.")
     return parser.parse_args(argv)
+
+
+def _parse_bid_aliases(items: list[str]) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for raw in items:
+        if "=" not in raw:
+            raise ValueError(f"Invalid --bid-alias value (expected NEW_BID=OLD_BID): {raw}")
+        new_bid, old_bid = raw.split("=", 1)
+        aliases[new_bid.strip()] = old_bid.strip()
+    return aliases
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -85,13 +103,27 @@ def main(argv: list[str] | None = None) -> int:
     zh_json_path = Path(args.zh_json).resolve() if args.zh_json else None
     bib_path = Path(args.bib).resolve() if args.bib else None
     macros_path = Path(args.macros).resolve() if args.macros else None
+    baseline_path = Path(args.baseline).resolve() if args.baseline else None
+    if baseline_path is not None and not baseline_path.exists():
+        raise FileNotFoundError(f"Baseline HTML does not exist: {baseline_path}")
+    bid_aliases = _parse_bid_aliases(args.bid_alias)
+    default_show_diff = False if args.no_auto_diff else None
 
-    protected = [p for p in (in_path, zh_path, zh_json_path, bib_path, macros_path) if p is not None]
+    protected = [p for p in (in_path, zh_path, zh_json_path, bib_path, macros_path, baseline_path) if p is not None]
     out_path = ensure_safe_output_path(Path(args.out), protected_paths=protected)
 
+    asset_base = Path(args.assets).resolve() if args.assets else (in_path if in_path.is_dir() else in_path.parent)
     fmt = _detect_format(in_path, args.format)
     if fmt == "html":
-        html_str = upgrade_legacy_review_html(in_path, storage_key=args.storage_key)
+        html_str = upgrade_legacy_review_html(
+            in_path,
+            storage_key=args.storage_key,
+            embed_images=not args.no_embed_images,
+            asset_base_dir=asset_base,
+            baseline_html_path=baseline_path,
+            bid_aliases=bid_aliases,
+            default_show_diff=default_show_diff,
+        )
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(html_str, encoding="utf-8")
         print(f"[paper-web-review] Upgraded legacy HTML -> {out_path} ({len(html_str):,} bytes)")
@@ -114,12 +146,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         raise ValueError(f"Unsupported format: {fmt}")
 
-    asset_base = Path(args.assets).resolve() if args.assets else (in_path if in_path.is_dir() else in_path.parent)
     html_str = build_html_document(
         doc,
         asset_base_dir=asset_base,
         embed_images=not args.no_embed_images,
         use_pandoc=not args.no_pandoc,
+        baseline_html_path=baseline_path,
+        bid_aliases=bid_aliases,
+        default_show_diff=default_show_diff,
     )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

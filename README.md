@@ -64,7 +64,17 @@ python scripts/build_review_page.py `
   --out outputs/manuscript_review.html
 ```
 
-### 4. Parse Exported JSON Backup Back into an AI Checklist
+### 4. Rebuild a Revised Version with Automatic Track Changes (`--baseline`)
+```bash
+python scripts/build_review_page.py \
+  --input paper_v2_en.md --zh paper_v2_zh.md \
+  --baseline outputs/paper_v1_review.html \
+  --storage-key my_paper_v2 \
+  --out outputs/paper_v2_review.html
+```
+Passing `--baseline` compares every block against the previous review HTML and highlights version-to-version changes separately from the author's new-round edits (so `Copy for AI` only exports new edits and open comments). Optional `--bid-alias NEW_BID=OLD_BID` maps renumbered tables/figures across versions.
+
+### 5. Parse Exported JSON Backup Back into an AI Checklist
 ```powershell
 python scripts/sync_review_notes.py --input Revisions_Backup.json --out outputs/revision_tasks.md
 ```

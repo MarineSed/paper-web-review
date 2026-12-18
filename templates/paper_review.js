@@ -24,14 +24,15 @@
     mode: CFG.defaultMode || 'side',
     theme: 'light',
     review: false,
-    showDiff: false,
+    showDiff: Boolean(CFG.defaultShowDiff),
     drawer: false,
-    drawerFilter: 'all', // 'all' | 'open' | 'edits' | tagId
+    drawerFilter: 'all', // 'all' | 'baseline' | 'open' | 'edits' | tagId
     edits: {},           // key -> { key, bid, lang, sec, origHtml, origText, newHtml, newText, ts }
     comments: []         // { id, key, bid, lang, sec, tag, quote, text, status, ts }
   };
 
   const origCache = {};
+  const baselineDiffs = {};
   let activeEditKey = null;
   let pendingSel = null;
   let toastTimer = null;
@@ -108,16 +109,36 @@
   }
 
   function initSlots() {
+    const baseMap = CFG.baselineOrigHtml || {};
     document.querySelectorAll('.rev-slot').forEach(function(slot) {
       const row = slot.closest('.rev-row');
       const bid = row.getAttribute('data-bid');
       const lang = slot.getAttribute('data-lang');
       const key = slotKey(bid, lang);
       const txtEl = slot.querySelector('.txt');
+      const curHtml = txtEl.innerHTML;
+      const curText = extractReadableText(txtEl);
       origCache[key] = {
-        html: txtEl.innerHTML,
-        text: extractReadableText(txtEl)
+        html: curHtml,
+        text: curText
       };
+      if (Object.prototype.hasOwnProperty.call(baseMap, key)) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = baseMap[key];
+        const prevText = extractReadableText(tmp);
+        if (prevText !== curText) {
+          baselineDiffs[key] = {
+            key: key,
+            bid: bid,
+            lang: lang,
+            sec: row.getAttribute('data-sec') || bid,
+            origHtml: baseMap[key],
+            origText: prevText,
+            newHtml: curHtml,
+            newText: curText
+          };
+        }
+      }
       txtEl.addEventListener('dblclick', function() {
         if (state.review) startEdit(bid, lang);
       });
@@ -164,9 +185,11 @@
       const txtEl = slot.querySelector('.txt');
 
       slot.querySelectorAll('.slot-toolbar, .edit-controls, .diff-preview, .cmt-thread, .cmt-composer').forEach(function(el) { el.remove(); });
-      slot.classList.remove('has-edit', 'has-comment', 'is-editing');
+      slot.classList.remove('has-baseline', 'has-edit', 'has-comment', 'is-editing');
 
+      const base = baselineDiffs[key];
       const ed = state.edits[key];
+      if (base) slot.classList.add('has-baseline');
       if (ed) {
         txtEl.innerHTML = ed.newHtml;
         slot.classList.add('has-edit');
@@ -179,10 +202,18 @@
 
       const tb = document.createElement('div');
       tb.className = 'slot-toolbar';
+      if (base) {
+        const bBase = document.createElement('button');
+        bBase.className = 'slot-pill base-badge';
+        bBase.textContent = '相对上版已改';
+        bBase.title = '点击切换修订对比';
+        bBase.onclick = function() { toggleDiffView(); };
+        tb.appendChild(bBase);
+      }
       if (ed) {
         const bEd = document.createElement('button');
         bEd.className = 'slot-pill edit-badge';
-        bEd.textContent = '已改';
+        bEd.textContent = '本轮已改';
         bEd.title = '点击编辑此段';
         bEd.onclick = function() { startEdit(bid, lang); };
         tb.appendChild(bEd);
@@ -209,10 +240,16 @@
 
       slot.appendChild(tb);
 
+      if (base && state.showDiff) {
+        const dpBase = document.createElement('div');
+        dpBase.className = 'diff-preview diff-baseline';
+        dpBase.innerHTML = '<span class="diff-tag diff-tag-base">相对上一版修订</span>' + computeDiffHtml(base.origText, base.newText, lang);
+        slot.appendChild(dpBase);
+      }
       if (ed && state.showDiff) {
         const dp = document.createElement('div');
         dp.className = 'diff-preview';
-        dp.innerHTML = '<span class="diff-tag">修订对比</span>' + computeDiffHtml(ed.origText, ed.newText, lang);
+        dp.innerHTML = '<span class="diff-tag">本轮修改对比</span>' + computeDiffHtml(ed.origText, ed.newText, lang);
         slot.appendChild(dp);
       }
 
@@ -298,10 +335,21 @@
     ctrl.appendChild(bCancel);
     ctrl.appendChild(hint);
 
+    if (baselineDiffs[key]) {
+      const bPrev = document.createElement('button');
+      bPrev.className = 'btn-revert';
+      bPrev.textContent = '↶ 还原为上一版';
+      bPrev.title = '退回到上一版本的原文并记为本轮修改';
+      bPrev.onclick = function() {
+        txtEl.innerHTML = baselineDiffs[key].origHtml;
+        commitEdit(bid, lang);
+      };
+      ctrl.appendChild(bPrev);
+    }
     if (state.edits[key]) {
       const bRev = document.createElement('button');
       bRev.className = 'btn-revert';
-      bRev.textContent = '↺ 恢复原文';
+      bRev.textContent = baselineDiffs[key] ? '↺ 撤销本轮修改' : '↺ 恢复原文';
       bRev.onclick = function() {
         delete state.edits[key];
         activeEditKey = null;
@@ -431,11 +479,14 @@
   function renderDrawerFilters() {
     const fc = document.getElementById('drawer-filters');
     if (!fc) return;
-    const filters = [
-      { id: 'all', label: '全部' },
+    const nBase = Object.keys(baselineDiffs).length;
+    const filters = [{ id: 'all', label: '全部' }];
+    if (nBase > 0) filters.push({ id: 'baseline', label: '版本变更 (' + nBase + ')' });
+    filters.push(
       { id: 'open', label: '待处理' },
-      { id: 'edits', label: '仅修改' }
-    ].concat((CFG.tags || []).map(function(t) { return { id: t.id, label: t.label }; }));
+      { id: 'edits', label: '本轮修改' }
+    );
+    (CFG.tags || []).forEach(function(t) { filters.push({ id: t.id, label: t.label }); });
 
     fc.innerHTML = '';
     filters.forEach(function(f) {
@@ -451,27 +502,31 @@
   }
 
   function updateStatsAndDrawer() {
+    const baseArr = Object.values(baselineDiffs);
+    const nBase = baseArr.length;
     const editsArr = Object.values(state.edits);
     const nEdits = editsArr.length;
     const nCmts = state.comments.length;
     const nOpen = state.comments.filter(function(c) { return c.status !== 'resolved'; }).length;
-    document.getElementById('rev-stats').textContent =
-      '已修改 ' + nEdits + ' 处 · 批注 ' + nCmts + ' 条' + (nCmts > 0 ? ' (' + nOpen + '待处理)' : '');
-    document.getElementById('btn-drawer').textContent = '审阅面板 (' + (nEdits + nCmts) + ')';
+    document.getElementById('rev-stats').textContent = nBase > 0
+      ? ('版本变更 ' + nBase + ' · 本轮改 ' + nEdits + ' · 批注 ' + nCmts + (nCmts > 0 ? ' (' + nOpen + '待处理)' : ''))
+      : ('已修改 ' + nEdits + ' 处 · 批注 ' + nCmts + ' 条' + (nCmts > 0 ? ' (' + nOpen + '待处理)' : ''));
+    document.getElementById('btn-drawer').textContent = '审阅面板 (' + (nBase + nEdits + nCmts) + ')';
 
     renderDrawerFilters();
     const dc = document.getElementById('drawer-content');
-    if (nEdits === 0 && nCmts === 0) {
+    if (nBase === 0 && nEdits === 0 && nCmts === 0) {
       dc.innerHTML = '<div class="drawer-empty">尚无修改或批注。<br/>开启左侧“修改与批注模式”后，点击或双击任意段落即可修改，或划选文本添加分类批注。</div>';
       return;
     }
 
     const f = state.drawerFilter;
+    const showBase = (f === 'all' || f === 'baseline');
     const showEdits = (f === 'all' || f === 'edits');
     const filteredCmts = state.comments.filter(function(c) {
       if (f === 'all') return true;
       if (f === 'open') return c.status !== 'resolved';
-      if (f === 'edits') return false;
+      if (f === 'edits' || f === 'baseline') return false;
       return (c.tag || 'other') === f;
     });
 
@@ -484,7 +539,7 @@
         const item = document.createElement('div');
         item.className = 'drawer-item';
         item.innerHTML =
-          '<div class="drawer-item-loc">✎ [修改 · ' + ed.lang.toUpperCase() + '] ' + escapeHtml(ed.sec) + '</div>' +
+          '<div class="drawer-item-loc">✎ [本轮修改 · ' + ed.lang.toUpperCase() + '] ' + escapeHtml(ed.sec) + '</div>' +
           '<div class="drawer-item-txt">' + computeDiffHtml(ed.origText, ed.newText, ed.lang) + '</div>';
         item.onclick = function() { jumpToSlot(ed.bid, ed.lang); };
         dc.appendChild(item);
@@ -506,6 +561,19 @@
       item.onclick = function() { jumpToSlot(c.bid, c.lang); };
       dc.appendChild(item);
     });
+
+    if (showBase) {
+      baseArr.forEach(function(b) {
+        rendered++;
+        const item = document.createElement('div');
+        item.className = 'drawer-item';
+        item.innerHTML =
+          '<div class="drawer-item-loc loc-base">⇄ [版本变更 · ' + b.lang.toUpperCase() + '] ' + escapeHtml(b.sec) + '</div>' +
+          '<div class="drawer-item-txt">' + computeDiffHtml(b.origText, b.newText, b.lang) + '</div>';
+        item.onclick = function() { jumpToSlot(b.bid, b.lang); };
+        dc.appendChild(item);
+      });
+    }
 
     if (rendered === 0) {
       dc.innerHTML = '<div class="drawer-empty">当前筛选条件下暂无条目。</div>';
@@ -757,7 +825,7 @@
   document.getElementById('btn-diff-view').classList.toggle('active', state.showDiff);
   renderAllSlots();
   updateStatsAndDrawer();
-  if (Object.keys(state.edits).length > 0 || state.comments.length > 0) {
+  if (Object.keys(baselineDiffs).length > 0 || Object.keys(state.edits).length > 0 || state.comments.length > 0) {
     toggleDrawer(true);
   }
 })();
