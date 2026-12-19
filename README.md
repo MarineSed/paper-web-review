@@ -52,10 +52,12 @@ python scripts/build_review_page.py \
 Double-click `examples/demo_bilingual_preview.html` to open it in any browser (no server required; `examples/*_preview.html` is ignored by `.gitignore`).
 
 ### 2. Build from a Word (`.docx`) File (with OMML Math, Track Changes & Comments)
-```powershell
+```bash
 python scripts/build_review_page.py --input draft.docx --docx-revisions track --out outputs/draft_review.html
 ```
-Automatically converts native Word OMML equations (`<m:oMath>` / `<m:oMathPara>`), preserves Word Track Changes (`<w:ins>`/`<w:del>`) as reviewable diffs (`--docx-revisions track|accept|reject`), and imports existing Word comments (`word/comments.xml`, tagged `其他` with `Word · <author>` badge).
+- **OMML Equations (`<m:oMath>` / `<m:oMathPara>`)**: Converts fractions, scripts, radicals, n-ary ops, matrices, delimiters, accents, bold/script/blackboard-bold styles (`\mathbf`, `\boldsymbol`, `\mathbb`, `\mathcal`), and Unicode Math Alphanumerics (`𝑥`, `𝛽`, `ℝ`, `⊤`) into clean LaTeX → native offline MathML (coalescing split `\mathrm` runs and escaping `%`/`_`/`$` safely).
+- **Word Track Changes (`--docx-revisions track|accept|reject`)**: Handles `<w:ins>`, `<w:del>`, `<w:moveFrom>`, `<w:moveTo>`, nested `<w:ins><w:del>` revisions, edited OMML formulas, and table-cell edits.
+- **Word Comments (`word/comments.xml` + `commentsExtended.xml`)**: Imports comments from paragraphs, keywords, cross-paragraph ranges, and **table cells** (preserving `Word · <author>` badges, quoted spans, threaded replies, resolved status, and OMML math inside comments).
 
 ### 3. Build from a Modular LaTeX Project
 ```powershell
@@ -85,8 +87,13 @@ Passing `--baseline` automatically emits **both** the **Marked** diff HTML (`out
 python scripts/sync_review_notes.py --input Revisions_Backup.json --out outputs/revision_tasks.md
 ```
 
+## Privacy & Security Safeguards
+- **Zero Local Path Leakage**: Generated HTML `paper-config` metadata strips absolute directory paths and stores basenames only, so sharing single-file `.html` reviews never exposes local directories or OS usernames.
+- **Read-Only Source Guardrail**: `ensure_safe_output_path()` blocks overwriting source manuscripts or writing inside `data/raw/`.
+- **Offline XSS Sanitization**: Inline edit rendering and JSON backup import run through `sanitizeEditableHtml()`, stripping `<script>`, `<iframe>`, `on*=` attributes, and `javascript:` URLs.
+
 ## Running Unit Tests
 ```bash
 python -m unittest discover -s tests -v
 ```
-> **Note:** Unit tests verify all adapters, guardrails, and review sync logic inside temporary directories that are automatically deleted on completion. To generate a persistent HTML file you can open in a browser, run **Quick Start #1** above.
+> **Note:** Unit tests (18 automated cases covering all adapters, OMML + Pandoc round-trip, Word nested revisions/table comments, `Marked` + `Clean` pairs, privacy path stripping, and guardrails) run inside temporary directories that are automatically deleted on completion. To generate a persistent HTML file you can open in a browser, run **Quick Start #1** above.
