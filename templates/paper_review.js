@@ -37,6 +37,7 @@
   };
 
   const origCache = {};
+  const mathHtmlMap = {};  // normalized LaTeX expr -> native <math>...</math> HTML
   let baselineDiffs = {};
   let activeBaselineLabel = '';
   let activeEditKey = null;
@@ -65,6 +66,10 @@
       const tok = ann ? ('$' + ann.textContent.trim() + '$') : m.textContent.trim();
       m.replaceWith(document.createTextNode(tok));
     });
+    clone.querySelectorAll('.math-inline-fallback[data-tex]').forEach(function(el) {
+      const tex = (el.getAttribute('data-tex') || '').trim();
+      el.replaceWith(document.createTextNode(tex ? ('$' + tex + '$') : el.textContent));
+    });
     return clone.textContent.replace(/\s+/g, ' ').trim();
   }
 
@@ -74,11 +79,276 @@
     });
   }
 
-  function tokenizeForDiff(text, lang) {
-    if (lang === 'zh') {
-      return text.match(/[A-Za-z0-9.\-_%]+|[\u4e00-\u9fff]|\s+|[^\sA-Za-z0-9\u4e00-\u9fff]/g) || [];
+  function normalizeTexKey(tex) {
+    return String(tex || '').trim().replace(/\s+/g, ' ');
+  }
+
+  function collectMathFromHtml(htmlStr) {
+    if (!htmlStr || htmlStr.indexOf('<math') === -1) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = htmlStr;
+    tmp.querySelectorAll('math').forEach(function(m) {
+      const ann = m.querySelector('annotation');
+      if (!ann) return;
+      const key = normalizeTexKey(ann.textContent);
+      if (key && !mathHtmlMap[key]) {
+        mathHtmlMap[key] = m.outerHTML;
+      }
+    });
+  }
+
+  function buildMathCache() {
+    document.querySelectorAll('main math').forEach(function(m) {
+      const ann = m.querySelector('annotation');
+      if (!ann) return;
+      const key = normalizeTexKey(ann.textContent);
+      if (key && !mathHtmlMap[key]) {
+        mathHtmlMap[key] = m.outerHTML;
+      }
+    });
+    if (CFG.baselineOrigHtml) {
+      Object.values(CFG.baselineOrigHtml).forEach(collectMathFromHtml);
     }
-    return text.match(/\S+|\s+/g) || [];
+    VERSION_HISTORY.forEach(function(entry) {
+      if (entry && entry.slots) {
+        Object.values(entry.slots).forEach(collectMathFromHtml);
+      }
+    });
+  }
+
+  const LATEX_SYMBOLS = {
+    alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε',
+    zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', kappa: 'κ', lambda: 'λ',
+    mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ',
+    phi: 'φ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω',
+    Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π',
+    Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+    times: '×', cdot: '·', pm: '±', mp: '∓', div: '÷',
+    le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠',
+    approx: '≈', sim: '∼', simeq: '≃', equiv: '≡', propto: '∝',
+    infty: '∞', partial: '∂', nabla: '∇',
+    to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐',
+    leftrightarrow: '↔', in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆',
+    sum: '∑', prod: '∏', int: '∫', circ: '°', ell: 'ℓ'
+  };
+
+  function readBracedArg(s, idx) {
+    if (idx >= s.length || s[idx] !== '{') return null;
+    let depth = 0;
+    let start = idx + 1;
+    for (let i = idx; i < s.length; i++) {
+      if (s[i] === '{') depth++;
+      else if (s[i] === '}') {
+        depth--;
+        if (depth === 0) return { content: s.slice(start, i), next: i + 1 };
+      }
+    }
+    return null;
+  }
+
+  function renderLatexMiniHtml(rawTex) {
+    const s = String(rawTex || '').trim();
+    let out = '';
+    let i = 0;
+    while (i < s.length) {
+      const ch = s[i];
+      if (ch === '\\') {
+        if (i + 1 < s.length && /[,;:! ]/.test(s[i + 1])) {
+          out += (s[i + 1] === '!') ? '' : '&thinsp;';
+          i += 2;
+          continue;
+        }
+        const m = s.slice(i + 1).match(/^[A-Za-z]+/);
+        if (m) {
+          const cmd = m[0];
+          i += 1 + cmd.length;
+          if (cmd === 'mathrm' || cmd === 'text' || cmd === 'operatorname') {
+            const grp = readBracedArg(s, i);
+            if (grp) {
+              out += '<span style="font-style:normal">' + renderLatexMiniHtml(grp.content) + '</span>';
+              i = grp.next;
+              continue;
+            }
+          } else if (cmd === 'mathbf' || cmd === 'boldsymbol' || cmd === 'bm') {
+            const grp = readBracedArg(s, i);
+            if (grp) {
+              out += '<strong>' + renderLatexMiniHtml(grp.content) + '</strong>';
+              i = grp.next;
+              continue;
+            }
+          } else if (cmd === 'mathit' || cmd === 'emph') {
+            const grp = readBracedArg(s, i);
+            if (grp) {
+              out += '<em>' + renderLatexMiniHtml(grp.content) + '</em>';
+              i = grp.next;
+              continue;
+            }
+          } else if (cmd === 'frac') {
+            const g1 = readBracedArg(s, i);
+            if (g1) {
+              const g2 = readBracedArg(s, g1.next);
+              if (g2) {
+                out += '<span class="math-frac"><span>' + renderLatexMiniHtml(g1.content) + '</span><span>' + renderLatexMiniHtml(g2.content) + '</span></span>';
+                i = g2.next;
+                continue;
+              }
+            }
+          } else if (cmd === 'left' || cmd === 'right' || cmd === 'displaystyle') {
+            continue;
+          } else if (Object.prototype.hasOwnProperty.call(LATEX_SYMBOLS, cmd)) {
+            out += LATEX_SYMBOLS[cmd];
+            continue;
+          } else if (/^(ln|log|exp|sin|cos|tan|min|max|hat|bar|tilde|vec|sqrt)$/.test(cmd)) {
+            if (cmd === 'sqrt') {
+              const grp = readBracedArg(s, i);
+              if (grp) {
+                out += '√(' + renderLatexMiniHtml(grp.content) + ')';
+                i = grp.next;
+                continue;
+              }
+            }
+            const grp = readBracedArg(s, i);
+            if (grp && (cmd === 'hat' || cmd === 'bar' || cmd === 'tilde' || cmd === 'vec')) {
+              const mark = cmd === 'hat' ? '\u0302' : (cmd === 'bar' ? '\u0304' : (cmd === 'tilde' ? '\u0303' : '\u20d7'));
+              out += renderLatexMiniHtml(grp.content) + mark;
+              i = grp.next;
+              continue;
+            }
+            out += '<span style="font-style:normal">' + cmd + '</span>';
+            continue;
+          }
+          out += escapeHtml(cmd);
+          continue;
+        }
+        out += escapeHtml(s[i + 1] || '');
+        i += 2;
+        continue;
+      }
+      if (ch === '_' || ch === '^') {
+        const tag = ch === '_' ? 'sub' : 'sup';
+        i++;
+        if (s[i] === '{') {
+          const grp = readBracedArg(s, i);
+          if (grp) {
+            out += '<' + tag + '>' + renderLatexMiniHtml(grp.content) + '</' + tag + '>';
+            i = grp.next;
+            continue;
+          }
+        } else if (i < s.length) {
+          if (s[i] === '\\') {
+            const mc = s.slice(i + 1).match(/^[A-Za-z]+/);
+            if (mc && Object.prototype.hasOwnProperty.call(LATEX_SYMBOLS, mc[0])) {
+              out += '<' + tag + '>' + LATEX_SYMBOLS[mc[0]] + '</' + tag + '>';
+              i += 1 + mc[0].length;
+              continue;
+            }
+          }
+          out += '<' + tag + '>' + (/[A-Za-z]/.test(s[i]) ? ('<em>' + escapeHtml(s[i]) + '</em>') : escapeHtml(s[i])) + '</' + tag + '>';
+          i++;
+          continue;
+        }
+        continue;
+      }
+      if (ch === '{' || ch === '}') {
+        i++;
+        continue;
+      }
+      if (/[A-Za-z]/.test(ch)) {
+        out += '<em>' + escapeHtml(ch) + '</em>';
+        i++;
+        continue;
+      }
+      if (ch === '-') {
+        out += '−';
+        i++;
+        continue;
+      }
+      out += escapeHtml(ch);
+      i++;
+    }
+    return out;
+  }
+
+  function renderMathTokenHtml(dollarTok) {
+    const tex = normalizeTexKey(dollarTok.slice(1, -1));
+    if (!tex) return escapeHtml(dollarTok);
+    if (Object.prototype.hasOwnProperty.call(mathHtmlMap, tex)) {
+      return mathHtmlMap[tex];
+    }
+    return '<span class="math-inline-fallback" data-tex="' + escapeHtml(tex) + '">' + renderLatexMiniHtml(tex) + '</span>';
+  }
+
+  const INLINE_MATH_TOKEN_RE = /\$[^$\n]+?\$/g;
+
+  function renderPlainWithMathHtml(text) {
+    const s = String(text || '');
+    if (s.indexOf('$') === -1) return escapeHtml(s);
+    let out = '';
+    let pos = 0;
+    INLINE_MATH_TOKEN_RE.lastIndex = 0;
+    let m;
+    while ((m = INLINE_MATH_TOKEN_RE.exec(s)) !== null) {
+      if (m.index > pos) out += escapeHtml(s.slice(pos, m.index));
+      out += renderMathTokenHtml(m[0]);
+      pos = m.index + m[0].length;
+    }
+    if (pos < s.length) out += escapeHtml(s.slice(pos));
+    return out;
+  }
+
+  function renderRichMathHtml(htmlStr) {
+    if (!htmlStr || htmlStr.indexOf('$') === -1) return htmlStr;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = htmlStr;
+    const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT);
+    const targets = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || node.nodeValue.indexOf('$') === -1) continue;
+      if (node.parentElement && node.parentElement.closest('math, code, pre, script, style')) continue;
+      targets.push(node);
+    }
+    targets.forEach(function(txtNode) {
+      const rendered = renderPlainWithMathHtml(txtNode.nodeValue);
+      if (rendered === escapeHtml(txtNode.nodeValue)) return;
+      const fragWrap = document.createElement('span');
+      fragWrap.innerHTML = rendered;
+      const frag = document.createDocumentFragment();
+      while (fragWrap.firstChild) frag.appendChild(fragWrap.firstChild);
+      txtNode.parentNode.replaceChild(frag, txtNode);
+    });
+    return tmp.innerHTML;
+  }
+
+  function tokenizeForDiff(text, lang) {
+    const s = String(text || '');
+    const mathRe = /\$[^$\n]+?\$/g;
+    const tokens = [];
+    let pos = 0;
+    let m;
+    function pushText(seg) {
+      if (!seg) return;
+      const parts = (lang === 'zh')
+        ? (seg.match(/[A-Za-z0-9.\-_%]+|[\u4e00-\u9fff]|\s+|[^\sA-Za-z0-9\u4e00-\u9fff]/g) || [])
+        : (seg.match(/\S+|\s+/g) || []);
+      for (let k = 0; k < parts.length; k++) tokens.push(parts[k]);
+    }
+    while ((m = mathRe.exec(s)) !== null) {
+      if (m.index > pos) pushText(s.slice(pos, m.index));
+      tokens.push(m[0]);
+      pos = m.index + m[0].length;
+    }
+    if (pos < s.length) pushText(s.slice(pos));
+    return tokens;
+  }
+
+  function renderDiffToken(tok, cls) {
+    const isMath = tok.length >= 3 && tok[0] === '$' && tok[tok.length - 1] === '$' && tok.indexOf('\n') === -1;
+    const inner = isMath ? renderMathTokenHtml(tok) : escapeHtml(tok);
+    if (!cls) return inner;
+    const isWs = !isMath && /^\s+$/.test(tok);
+    if (cls === 'del') return '<del class="d-del' + (isWs ? ' d-ws' : '') + '">' + inner + '</del>';
+    return '<ins class="d-ins' + (isWs ? ' d-ws' : '') + '">' + inner + '</ins>';
   }
 
   function computeDiffHtml(oldStr, newStr, lang) {
@@ -86,7 +356,7 @@
     const b = tokenizeForDiff(newStr, lang);
     const n = a.length, m = b.length;
     if (n * m > 220000) {
-      return '<del class="d-del">' + escapeHtml(oldStr) + '</del> <ins class="d-ins">' + escapeHtml(newStr) + '</ins>';
+      return '<del class="d-del">' + renderPlainWithMathHtml(oldStr) + '</del> <ins class="d-ins">' + renderPlainWithMathHtml(newStr) + '</ins>';
     }
     const dp = Array.from({ length: n + 1 }, function() { return new Int32Array(m + 1); });
     for (let i = n - 1; i >= 0; i--) {
@@ -99,18 +369,18 @@
     let i = 0, j = 0;
     while (i < n && j < m) {
       if (a[i] === b[j]) {
-        out.push(escapeHtml(a[i]));
+        out.push(renderDiffToken(a[i], ''));
         i++; j++;
       } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        out.push('<del class="d-del">' + escapeHtml(a[i]) + '</del>');
+        out.push(renderDiffToken(a[i], 'del'));
         i++;
       } else {
-        out.push('<ins class="d-ins">' + escapeHtml(b[j]) + '</ins>');
+        out.push(renderDiffToken(b[j], 'ins'));
         j++;
       }
     }
-    while (i < n) out.push('<del class="d-del">' + escapeHtml(a[i++]) + '</del>');
-    while (j < m) out.push('<ins class="d-ins">' + escapeHtml(b[j++]) + '</ins>');
+    while (i < n) out.push(renderDiffToken(a[i++], 'del'));
+    while (j < m) out.push(renderDiffToken(b[j++], 'ins'));
     return out.join('');
   }
 
@@ -322,7 +592,7 @@
       const ed = state.edits[key];
       if (base) slot.classList.add('has-baseline');
       if (ed) {
-        txtEl.innerHTML = ed.newHtml;
+        txtEl.innerHTML = renderRichMathHtml(ed.newHtml);
         slot.classList.add('has-edit');
       } else if (origCache[key]) {
         txtEl.innerHTML = origCache[key].html;
@@ -438,7 +708,7 @@
 
     if (!state.review) toggleReviewMode(true);
     slot.classList.add('is-editing');
-    txtEl.querySelectorAll('math').forEach(function(m) { m.setAttribute('contenteditable', 'false'); });
+    txtEl.querySelectorAll('math, .math-inline-fallback').forEach(function(m) { m.setAttribute('contenteditable', 'false'); });
     txtEl.setAttribute('contenteditable', 'true');
     txtEl.focus();
 
@@ -512,9 +782,9 @@
     const txtEl = slot.querySelector('.txt');
     const key = slotKey(bid, lang);
     txtEl.removeAttribute('contenteditable');
-    txtEl.querySelectorAll('math').forEach(function(m) { m.removeAttribute('contenteditable'); });
+    txtEl.querySelectorAll('math, .math-inline-fallback').forEach(function(m) { m.removeAttribute('contenteditable'); });
 
-    const newHtml = txtEl.innerHTML;
+    const newHtml = renderRichMathHtml(txtEl.innerHTML);
     const newText = extractReadableText(txtEl);
     const orig = origCache[key];
 
@@ -953,6 +1223,7 @@
     showToast('已清空全部修改与批注');
   };
 
+  buildMathCache();
   initSlots();
   loadStorage();
   rebuildBaselineDiffs(state.compareVersionId);

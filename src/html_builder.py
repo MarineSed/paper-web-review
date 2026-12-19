@@ -275,6 +275,24 @@ def _embed_relative_images(body_html: str, asset_base_dir: Path) -> str:
     return re.sub(r'(<img\b[^>]*\bsrc=")([^"]+)(")', _repl, body_html, flags=re.I)
 
 
+def derive_clean_output_path(marked_out_path: Path) -> Path:
+    """Derive the companion Clean HTML filename for a Marked/Review output path."""
+    p = Path(marked_out_path)
+    stem = p.stem
+    m = re.match(r"^(.*)_(?:Marked|Review)(.*)$", stem, re.I)
+    if m:
+        clean_stem = f"{m.group(1)}_Clean{m.group(2)}"
+    elif re.search(r"_clean$", stem, re.I):
+        clean_stem = f"{stem}_v2"
+    else:
+        clean_stem = f"{stem}_Clean"
+    return p.with_name(f"{clean_stem}{p.suffix}")
+
+
+def _clean_storage_key(storage_key: str) -> str:
+    return storage_key if storage_key.endswith("_clean") else f"{storage_key}_clean"
+
+
 def build_html_document(
     doc: PaperDocument,
     asset_base_dir: Path | None = None,
@@ -285,6 +303,8 @@ def build_html_document(
     default_show_diff: bool | None = None,
     version_label: str | None = None,
     version_note: str = "",
+    is_clean: bool = False,
+    clean_name: str = "",
 ) -> str:
     """Compile a PaperDocument IR into a self-contained offline HTML5 review workbench."""
     doc.detect_language_profile()
@@ -489,39 +509,55 @@ def build_html_document(
     )
     version_info, version_history, baseline_map = build_version_payload(
         body_html,
-        baseline_html_path=baseline_html_path,
+        baseline_html_path=None if is_clean else baseline_html_path,
         bid_aliases=bid_aliases,
         version_label=version_label,
         version_note=version_note,
-        initial_baseline_map=rendered_initial_baseline,
+        initial_baseline_map=None if is_clean else rendered_initial_baseline,
     )
+    if is_clean:
+        base_lbl = version_info.get("label") or version_info.get("id") or "v1"
+        if "clean" not in base_lbl.lower():
+            version_info["label"] = f"{base_lbl} (Clean)"
+        version_info["note"] = version_note or "已接受全部修改，无修订痕迹与批注（下一轮审阅与修订基准）"
+        version_history = []
+        baseline_map = {}
+
     show_diff_default = (
-        bool(default_show_diff)
-        if default_show_diff is not None
-        else bool(baseline_map)
+        False
+        if is_clean
+        else (
+            bool(default_show_diff)
+            if default_show_diff is not None
+            else bool(baseline_map)
+        )
     )
+    effective_storage_key = _clean_storage_key(doc.storage_key) if is_clean else doc.storage_key
 
     config_payload = {
-        "storageKey": doc.storage_key,
+        "storageKey": effective_storage_key,
         "docTitle": title_str,
         "exportPrefix": doc.export_prefix,
         "isBilingual": is_bi,
         "primaryLang": p_lang,
         "defaultMode": default_mode,
         "defaultShowDiff": show_diff_default,
+        "isClean": is_clean,
         "versionInfo": version_info,
         "versionHistory": version_history,
         "tags": list(ANNOTATION_TAGS),
         "sourceInfo": doc.source_info,
     }
-    if baseline_map:
+    if clean_name and not is_clean:
+        config_payload["cleanName"] = clean_name
+    if baseline_map and not is_clean:
         config_payload["baselineOrigHtml"] = baseline_map
         config_payload["baselineName"] = (
             Path(baseline_html_path).name
             if baseline_html_path
             else (version_history[-1]["label"] if version_history else "")
         )
-    if doc.initial_comments:
+    if doc.initial_comments and not is_clean:
         config_payload["initialComments"] = doc.initial_comments
 
     mode_switcher_html = (
@@ -566,6 +602,9 @@ def upgrade_legacy_review_html(
     default_show_diff: bool | None = None,
     version_label: str | None = None,
     version_note: str = "",
+    is_clean: bool = False,
+    clean_name: str = "",
+    preserve_history: bool = True,
 ) -> str:
     """Losslessly upgrade an existing offline preview HTML into the latest review template.
 
@@ -592,20 +631,22 @@ def upgrade_legacy_review_html(
     raw_title = html.unescape(m_title.group(1).strip()) if m_title else Path(legacy_html_path).stem
     doc_title = raw_title.split("|")[0].strip() or raw_title
 
+    old_cfg: dict = {}
+    m_cfg = re.search(r'<script\s+id="paper-config"[^>]*>(.*?)</script>', raw, re.S)
+    if m_cfg:
+        try:
+            parsed_cfg = json.loads(m_cfg.group(1))
+            if isinstance(parsed_cfg, dict):
+                old_cfg = parsed_cfg
+        except Exception:
+            old_cfg = {}
+
     m_sk = re.search(r"""STORAGE_KEY\s*=\s*['"]([^'"]+)['"]""", raw)
-    if not m_sk:
-        m_cfg = re.search(r'<script\s+id="paper-config"[^>]*>(.*?)</script>', raw, re.S)
-        if m_cfg:
-            try:
-                old_sk = json.loads(m_cfg.group(1)).get("storageKey")
-            except Exception:
-                old_sk = None
-        else:
-            old_sk = None
-    else:
-        old_sk = m_sk.group(1)
+    old_sk = m_sk.group(1) if m_sk else old_cfg.get("storageKey")
 
     final_storage_key = storage_key or old_sk or f"paper_review_{Path(legacy_html_path).stem}"
+    if is_clean:
+        final_storage_key = _clean_storage_key(final_storage_key)
     final_export_prefix = export_prefix or Path(legacy_html_path).stem
 
     is_bi = ('data-lang="en"' in body_html and 'data-lang="zh"' in body_html) or ('class="en-col' in body_html and 'class="zh-col' in body_html)
@@ -616,17 +657,53 @@ def upgrade_legacy_review_html(
     css = (TEMPLATES_DIR / "paper_review.css").read_text(encoding="utf-8")
     js = (TEMPLATES_DIR / "paper_review.js").read_text(encoding="utf-8")
 
-    version_info, version_history, baseline_map = build_version_payload(
-        body_html,
-        baseline_html_path=baseline_html_path,
-        bid_aliases=bid_aliases,
-        version_label=version_label,
-        version_note=version_note,
-    )
+    if is_clean:
+        old_ver = old_cfg.get("versionInfo") if isinstance(old_cfg.get("versionInfo"), dict) else {}
+        base_id = str(old_ver.get("id") or "v1")
+        base_lbl = version_label or str(old_ver.get("label") or base_id)
+        if "clean" not in base_lbl.lower():
+            base_lbl = f"{base_lbl} (Clean)"
+        version_info = {
+            "id": base_id,
+            "label": base_lbl,
+            "createdAt": str(old_ver.get("createdAt") or ""),
+            "note": version_note or "已接受全部修改，无修订痕迹与批注（下一轮审阅与修订基准）",
+        }
+        version_history = []
+        baseline_map = {}
+    elif baseline_html_path is not None:
+        version_info, version_history, baseline_map = build_version_payload(
+            body_html,
+            baseline_html_path=baseline_html_path,
+            bid_aliases=bid_aliases,
+            version_label=version_label,
+            version_note=version_note,
+        )
+    elif preserve_history and isinstance(old_cfg.get("versionHistory"), list) and old_cfg.get("versionHistory"):
+        version_info = old_cfg.get("versionInfo") if isinstance(old_cfg.get("versionInfo"), dict) else {"id": "v1", "label": version_label or "v1", "createdAt": "", "note": version_note}
+        if version_label:
+            version_info = dict(version_info, label=version_label)
+        if version_note:
+            version_info = dict(version_info, note=version_note)
+        version_history = old_cfg["versionHistory"]
+        baseline_map = old_cfg.get("baselineOrigHtml") if isinstance(old_cfg.get("baselineOrigHtml"), dict) else {}
+    else:
+        version_info, version_history, baseline_map = build_version_payload(
+            body_html,
+            baseline_html_path=None,
+            bid_aliases=bid_aliases,
+            version_label=version_label,
+            version_note=version_note,
+        )
+
     show_diff_default = (
-        bool(default_show_diff)
-        if default_show_diff is not None
-        else bool(baseline_map)
+        False
+        if is_clean
+        else (
+            bool(default_show_diff)
+            if default_show_diff is not None
+            else bool(baseline_map)
+        )
     )
 
     config_payload = {
@@ -637,14 +714,21 @@ def upgrade_legacy_review_html(
         "primaryLang": p_lang,
         "defaultMode": default_mode,
         "defaultShowDiff": show_diff_default,
+        "isClean": is_clean,
         "versionInfo": version_info,
         "versionHistory": version_history,
         "tags": list(ANNOTATION_TAGS),
         "sourceInfo": {"format": "html_upgrade", "source": str(Path(legacy_html_path).resolve())},
     }
-    if baseline_map:
+    if clean_name and not is_clean:
+        config_payload["cleanName"] = clean_name
+    if baseline_map and not is_clean:
         config_payload["baselineOrigHtml"] = baseline_map
-        config_payload["baselineName"] = Path(baseline_html_path).name if baseline_html_path else ""
+        config_payload["baselineName"] = (
+            Path(baseline_html_path).name
+            if baseline_html_path
+            else str(old_cfg.get("baselineName") or (version_history[-1]["label"] if version_history else ""))
+        )
 
     mode_switcher_html = (
         """<div class="ctrl-box" id="view-mode-box">

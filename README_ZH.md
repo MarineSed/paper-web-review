@@ -120,14 +120,16 @@ python scripts/build_review_page.py \
 ```
 运行后直接在文件管理器中双击打开 `examples/demo_bilingual_preview.html` 即可在浏览器中体验全部功能（无需启动服务器；`examples/*_preview.html` 已被 `.gitignore` 忽略，不会污染 Git 仓库）。
 
-### 2. 单语 Markdown（自动识别中/英文）与跨版本对比（`--baseline`）
+### 2. 单语 Markdown 与跨版本双输出（`Marked` + `Clean`）
 ```bash
 python scripts/build_review_page.py \
   --input draft_v2.md \
-  --baseline outputs/draft_v1_review.html \
+  --baseline outputs/draft_v1_Clean.html \
+  --version-label "v2 (一修)" \
   --storage-key draft_v2 \
-  --out outputs/draft_v2_review.html
+  --out outputs/draft_v2_Marked.html
 ```
+> 传入 `--baseline` 时默认**同时生成两个文件**：带修订对比与批注的 **Marked 版**（`draft_v2_Marked.html`）以及接受全部修改、无痕迹且独立 `localStorage` 键的 **Clean 版**（`draft_v2_Clean.html`，可用 `--clean-out` 自定义路径或 `--no-clean` 关闭）。**下次阅读、批注与修订时，请始终以 Clean 版作为基准。** 修订对比与行内编辑均内置原生 MathML 公式复用渲染与轻量离线 LaTeX→HTML 回退，不再显示原始 `$...$` 源码。
 
 ### 3. 模块化 LaTeX 论文（支持 BibTeX、数值宏与中英对照 JSON）
 ```bash

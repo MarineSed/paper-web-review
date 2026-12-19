@@ -540,6 +540,79 @@ class TestPaperWebReview(unittest.TestCase):
             self.assertFalse(any("Stable" in v for v in hist[0]["slots"].values()))
             self.assertFalse(any("Stable" in v for v in hist[1]["slots"].values()))
 
+    def test_baseline_auto_emits_marked_and_clean_pair(self) -> None:
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            v1_md = tdir / "paper_v1.md"
+            v2_md = tdir / "paper_v2.md"
+            v3_md = tdir / "paper_v3.md"
+            v1_clean = tdir / "paper_v1_Clean.html"
+            v2_marked = tdir / "paper_v2_Marked.html"
+            v2_clean = tdir / "paper_v2_Clean.html"
+            v3_marked = tdir / "paper_v3_Marked.html"
+
+            v1_md.write_text("# Paper\n\n## 1. Intro\n\nFirst draft with $k = 0.05$.\n", encoding="utf-8")
+            v2_md.write_text("# Paper\n\n## 1. Intro\n\nSecond draft with $k = 0.04$.\n", encoding="utf-8")
+            v3_md.write_text("# Paper\n\n## 1. Intro\n\nThird draft with $k = 0.03$.\n", encoding="utf-8")
+
+            # v1 with explicit --clean-out
+            self.assertEqual(build_cli_main(["--input", str(v1_md), "--out", str(tdir / "paper_v1_Marked.html"), "--clean-out", str(v1_clean), "--storage-key", "sk_v1"]), 0)
+            self.assertTrue(v1_clean.is_file())
+
+            # v2 with --baseline pointing to v1 Clean -> auto-emits paper_v2_Clean.html
+            self.assertEqual(
+                build_cli_main([
+                    "--input", str(v2_md),
+                    "--baseline", str(v1_clean),
+                    "--version-label", "v2",
+                    "--storage-key", "sk_v2",
+                    "--out", str(v2_marked),
+                ]),
+                0,
+            )
+            self.assertTrue(v2_marked.is_file())
+            self.assertTrue(v2_clean.is_file())
+
+            m_cfg = json.loads(re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', v2_marked.read_text(encoding="utf-8"), re.S).group(1))
+            c_cfg = json.loads(re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', v2_clean.read_text(encoding="utf-8"), re.S).group(1))
+            self.assertFalse(m_cfg["isClean"])
+            self.assertTrue(m_cfg["defaultShowDiff"])
+            self.assertEqual(m_cfg["cleanName"], "paper_v2_Clean.html")
+            self.assertIn("p-1::en", m_cfg["baselineOrigHtml"])
+
+            self.assertTrue(c_cfg["isClean"])
+            self.assertFalse(c_cfg["defaultShowDiff"])
+            self.assertEqual(c_cfg["storageKey"], "sk_v2_clean")
+            self.assertEqual(c_cfg["versionHistory"], [])
+            self.assertNotIn("baselineOrigHtml", c_cfg)
+            self.assertIn("Second draft", v2_clean.read_text(encoding="utf-8"))
+
+            # v3 uses v2 Clean as baseline -> diff reflects ONLY v2 -> v3 change
+            self.assertEqual(
+                build_cli_main([
+                    "--input", str(v3_md),
+                    "--baseline", str(v2_clean),
+                    "--no-clean",
+                    "--out", str(v3_marked),
+                ]),
+                0,
+            )
+            self.assertFalse((tdir / "paper_v3_Clean.html").exists())
+            m3_cfg = json.loads(re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', v3_marked.read_text(encoding="utf-8"), re.S).group(1))
+            self.assertIn("Second draft", m3_cfg["baselineOrigHtml"]["p-1::en"])
+            self.assertNotIn("First draft", m3_cfg["baselineOrigHtml"]["p-1::en"])
+
+    def test_js_diff_and_edit_math_renderer_present(self) -> None:
+        html_out = build_html_document(
+            load_markdown_document(EXAMPLES_DIR / "dummy_paper_en.md", zh_path=EXAMPLES_DIR / "dummy_paper_zh.md"),
+            asset_base_dir=EXAMPLES_DIR,
+            embed_images=False,
+        )
+        for token in ("buildMathCache()", "renderMathTokenHtml(", "renderRichMathHtml(", "renderLatexMiniHtml(", "d-ws"):
+            self.assertIn(token, html_out)
+
 
 if __name__ == "__main__":
     unittest.main()

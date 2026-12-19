@@ -68,17 +68,17 @@ python scripts/build_review_page.py `
   --out outputs/manuscript_review.html
 ```
 
-### 4. Multi-Version Management & Automatic Track Changes (`--baseline`)
+### 4. Multi-Version Management (`Marked` + `Clean` Pair via `--baseline`)
 ```bash
 python scripts/build_review_page.py \
   --input paper_v2_en.md --zh paper_v2_zh.md \
-  --baseline outputs/paper_v1_review.html \
+  --baseline outputs/paper_v1_Clean.html \
   --version-label "v2 (Revision 1)" \
   --version-note "Addressed reviewer comments" \
   --storage-key my_paper_v2 \
-  --out outputs/paper_v2_review.html
+  --out outputs/paper_v2_Marked.html
 ```
-Passing `--baseline` inherits prior `versionHistory` incrementally (without duplicating Base64 images), lets authors switch the comparison baseline to any previous version directly in the sidebar **Version** panel, supports local browser snapshots, and keeps previous-round diffs cleanly separated from new-round edits (so `Copy for AI` only exports new edits and open comments). Optional `--bid-alias NEW_BID=OLD_BID` maps renumbered tables/figures across versions.
+Passing `--baseline` automatically emits **both** the **Marked** diff HTML (`outputs/paper_v2_Marked.html`) and a companion **Clean** HTML (`outputs/paper_v2_Clean.html`, zero diffs/comments, isolated `*_clean` `storageKey`). Always open the **Clean** HTML for the next round of annotations and pass it as `--baseline` in the next revision round. Diff previews and inline edits render math formulas as native offline MathML (with a lightweight offline LaTeX→HTML fallback for newly typed formulas). Optional `--clean-out`, `--no-clean`, and `--bid-alias NEW_BID=OLD_BID` flags are supported.
 
 ### 5. Parse Exported JSON Backup Back into an AI Checklist
 ```powershell

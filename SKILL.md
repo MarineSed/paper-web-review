@@ -26,9 +26,12 @@ Instead of reviewing dense LaTeX/Markdown/Word files in plain editors, compile a
   - **Word (`.docx`)**: Single-language or bilingual pair via `python-docx` — auto-extracts tables, embedded images, **OMML equations** (`<m:oMath>` / `<m:oMathPara>` → LaTeX → MathML), **Word Track Changes** (`<w:ins>` / `<w:del>`, default `--docx-revisions track`), and **Word existing comments** (`word/comments.xml` + resolved status, tagged as `其他` with `Word · <author>` badge).
   - **Paper IR JSON (`.json`)**: Direct canonical schema for complex bespoke tables/figures.
   - **Legacy Preview HTML (`.html`)**: Losslessly upgrades any older review HTML into the latest template (preserving `<main class="paper">`, Base64 figures, MathML, `data-bid`, and `STORAGE_KEY`).
-- **Built-In Multi-Version Management (`versionHistory` + Local Snapshots)**:
-  - Passing `--baseline <previous.html>` together with `--version-label` and `--version-note` automatically inherits the prior `versionHistory` chain using lightweight per-slot incremental text snapshots (never duplicating Base64 images).
+- **Built-In Multi-Version Management (`Marked` + `Clean` Pair, `versionHistory`, Local Snapshots)**:
+  - **Every revision round outputs BOTH a `Marked` version and a `Clean` version**: Passing `--baseline <previous_Clean.html>` automatically generates the **Marked** HTML at `--out` (showing diffs against the previous Clean baseline + inherited `versionHistory`) AND a companion **Clean** HTML at `--clean-out` (or auto-derived `*_Clean.html`, zero diffs/comments, isolated `*_clean` `storageKey`). Pass `--no-clean` only if explicitly unwanted.
+  - **Next round baseline**: Always perform the next round of reading/annotation and pass `--baseline` using the previous round's **`Clean`** HTML so revisions stay strictly incremental and spotless.
   - The sidebar **Version / 版本管理** panel displays the current version badge, lets the author switch the Track Changes comparison target to **any** prior version in the history dropdown, and supports saving/restoring local browser snapshots in `localStorage`.
+- **Formula-Aware Diff & Inline Edit Rendering**:
+  - Atomic `$...$` tokenization keeps math formulas intact during LCS Track Changes diff, rendering native `<math>` MathML (reused from the document/baseline DOM cache) with an offline LaTeX→HTML fallback formatter for brand-new formulas in both diff previews and edited paragraphs.
 - **Zero-Install Offline HTML5 Output**:
   - **Base64 Image Embedding (default ON)**: Single `.html` file ready for WeChat/email/local archiving with zero broken images (`--no-embed-images` to link externally).
   - **Offline Native MathML**: Batch-rendered via Pandoc when available, with graceful fallback if Pandoc is absent.
@@ -71,20 +74,21 @@ python "<SKILL_DIR>/scripts/build_review_page.py" \
   --version-label "v1 (Word导入)" \
   --out outputs/docx_review.html
 
-# 5. Lossless upgrade / multi-version rebuild with automatic baseline diff & history chain
+# 5. Lossless upgrade / multi-version rebuild (auto-outputs Marked + companion *_Clean.html!)
 python "<SKILL_DIR>/scripts/build_review_page.py" \
   --input path/to/revised_preview.html \
-  --baseline path/to/previous_preview.html \
+  --baseline path/to/previous_Clean.html \
   --version-label "v2 (审读修订)" \
   --version-note "Addressed 12 reviewer comments" \
   --storage-key my_paper_v2 \
-  --out outputs/revised_review_v2.html
+  --out outputs/paper_v2_Marked.html
+  # Automatically also writes outputs/paper_v2_Clean.html (override with --clean-out or disable with --no-clean)
 ```
 
-**Version-to-Version Track Changes (`--baseline`)**: Whenever rebuilding a revised webpage after applying edits/annotations, pass `--baseline <previous_review.html>` and a fresh `--storage-key` (plus optional repeatable `--bid-alias NEW_BID=OLD_BID` if any table/figure ID was renumbered). The builder automatically compares each `[bid]` slot against the previous HTML and embeds a read-only `baselineOrigHtml` layer so:
-- Clicking **"显示修订对比"** immediately highlights every word/character changed from the previous version (auto-enabled by default; pass `--no-auto-diff` to start collapsed), while keeping the author's **new-round edits** (`state.edits`) cleanly separated from **previous-round baseline changes** (`baselineDiffs`).
+**Marked + Clean Dual-Version Workflow (`--baseline`)**: Every revision round produces **two** HTML files:
+- **`Marked` (`*_Marked.html` / `*_Review_vN.html`)**: Contains `baselineOrigHtml`, `versionHistory`, and `defaultShowDiff: true` so the author can verify every change vs. the previous Clean baseline (and click **`↶ 还原为上一版`** to reject any change).
+- **`Clean` (`*_Clean.html`)**: Contains the exact accepted prose and MathML with zero diffs, zero inherited comments, `defaultShowDiff: false`, and an isolated `*_clean` `storageKey`. **Always use the `Clean` file for the next round of reading, edits, and annotations — and pass that `Clean` file as `--baseline` in the next revision round.**
 - **`✨ 一键复制给 AI 修订`** exports ONLY the author's new edits and open comments from the current round — never re-sending already-applied baseline revisions.
-- Authors can click **`↶ 还原为上一版`** on any changed paragraph to reject a revision and record it as a new-round edit.
 
 ### Stage 2: Author Reviews & Annotates in Browser
 Remind the user they can:
@@ -102,7 +106,7 @@ When the user provides a `*_Revisions_Backup.json` file (or pastes the copied AI
    ```
 2. Map each `[bid]` (`data-bid` anchor) and quoted span back to the exact paragraph in the source file(s) (`.md`, `.tex`, `zh_translation.json`, etc.).
 3. Apply revisions cleanly, keeping EN/ZH translations and quantitative numbers strictly synchronized.
-4. Rebuild the review HTML page (Stage 1) as a **new versioned filename** while passing `--baseline <previous_review.html>` and a new `--storage-key` (never overwriting the previous review HTML), so the author can immediately inspect every change in **"显示修订对比"** and the **"版本变更"** drawer filter, then report a concise change table summarizing every addressed edit and annotation.
+4. Rebuild the review HTML page (Stage 1) as a **new versioned `Marked` + `Clean` pair** by passing `--baseline <previous_Clean.html>` and a new `--storage-key` (never overwriting previous versions). Tell the user which file is the **Marked** diff view and which is the **Clean** baseline for the next round of annotations, and report a concise change table summarizing every addressed edit and annotation.
 
 ---
 
