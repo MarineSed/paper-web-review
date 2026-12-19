@@ -24,7 +24,7 @@ from .docx_xml_utils import (
     DocxCommentMeta,
     ParagraphCommentAnchor,
     extract_paragraph_rich,
-    extract_table_cell_text,
+    extract_table_cell_rich,
     load_docx_comments_meta,
 )
 
@@ -49,7 +49,7 @@ class _ParsedDocx:
     title: _RichItem = field(default_factory=lambda: _RichItem("Untitled Word Manuscript"))
     highlights: list[_RichItem] = field(default_factory=list)
     abstract: list[_RichItem] = field(default_factory=list)
-    keywords: str = ""
+    keywords: _RichItem = field(default_factory=lambda: _RichItem(""))
     elements: list[tuple[str, Any]] = field(default_factory=list)
     references: list[str] = field(default_factory=list)
     ref_heading: str = "References"
@@ -187,7 +187,11 @@ def _parse_single_docx(docx_path: Path, revision_mode: str = "track") -> _Parsed
             # Keywords detection
             kw_m = re.match(r"^(?:Keywords|关键词)\s*[:：]\s*(.+)$", txt, re.I)
             if kw_m:
-                parsed.keywords = kw_m.group(1).strip()
+                orig_kw = None
+                if rp.orig_text is not None:
+                    okm = re.match(r"^(?:Keywords|关键词)\s*[:：]\s*(.+)$", rp.orig_text, re.I)
+                    orig_kw = okm.group(1).strip() if okm else rp.orig_text
+                parsed.keywords = _RichItem(kw_m.group(1).strip(), orig_kw, rp.comments)
                 continue
 
             if section_mode == "highlights":
@@ -214,15 +218,27 @@ def _parse_single_docx(docx_path: Path, revision_mode: str = "track") -> _Parsed
             pending_fig_uris.clear()
 
             tbl = Table(child, document)
-            matrix = [
-                [extract_table_cell_text(cell._tc, revision_mode=revision_mode) for cell in row.cells]
-                for row in tbl.rows
-            ]
+            matrix: list[list[str]] = []
+            table_comments: list[ParagraphCommentAnchor] = []
+            for row in tbl.rows:
+                row_vals: list[str] = []
+                for cell in row.cells:
+                    c_txt, c_cmts = extract_table_cell_rich(
+                        cell._tc,
+                        revision_mode=revision_mode,
+                        active_comment_ranges=active_comment_ranges,
+                    )
+                    row_vals.append(c_txt)
+                    table_comments.extend(c_cmts)
+                matrix.append(row_vals)
             if not matrix:
                 continue
             headers = matrix[0]
             rows = matrix[1:]
-            parsed.elements.append(("table", (pending_table_caption or _RichItem(""), headers, rows)))
+            cap_item = pending_table_caption or _RichItem("")
+            if table_comments:
+                cap_item = _RichItem(cap_item.text, cap_item.orig_text, list(cap_item.comments) + table_comments)
+            parsed.elements.append(("table", (cap_item, headers, rows)))
             pending_table_caption = None
 
     for u in pending_fig_uris:
@@ -337,6 +353,11 @@ def _build_monolingual_docx(
             _RichItem(abs_txt, abs_orig, abs_cmts), "abstract-body", lang, "Abstract / 摘要",
             parsed.comments_meta, init_baseline, init_comments, emitted_cids,
         )
+    if parsed.keywords.text:
+        _collect_item_review_data(
+            parsed.keywords, "keywords", lang, "Keywords / 关键词",
+            parsed.comments_meta, init_baseline, init_comments, emitted_cids,
+        )
 
     for kind, val in parsed.elements:
         if kind == "heading":
@@ -402,10 +423,11 @@ def _build_monolingual_docx(
             tbl_i += 1
             t_lbl = f"表 {tbl_i}" if lang == "zh" else f"Table {tbl_i}"
             bid = f"table-{tbl_i}"
+            cap_text = cap_item.text or (t_lbl if cap_item.comments else "")
             blocks.append(
                 TableBlock(
                     bid=bid,
-                    caption=_bi(cap_item.text, lang),
+                    caption=_bi(cap_text, lang),
                     headers_en=headers if lang == "en" else [],
                     headers_zh=headers if lang == "zh" else [],
                     rows_en=rows if lang == "en" else [],
@@ -433,7 +455,7 @@ def _build_monolingual_docx(
         title=_bi(parsed.title.text, lang),
         highlights=[_bi(h.text, lang) for h in parsed.highlights],
         abstract=_bi(abs_txt, lang),
-        keywords=_bi(parsed.keywords, lang),
+        keywords=_bi(parsed.keywords.text, lang),
         blocks=blocks,
         is_bilingual=False,
         primary_lang=lang,
@@ -488,6 +510,10 @@ def _merge_bilingual_docx(
             _RichItem(zh_abs_txt, zh_abs_orig, zh_abs_cmts), "abstract-body", "zh", "Abstract / 摘要",
             zh_p.comments_meta, init_baseline, init_comments, emitted_zh,
         )
+    if en_p.keywords.text:
+        _collect_item_review_data(en_p.keywords, "keywords", "en", "Keywords / 关键词", en_p.comments_meta, init_baseline, init_comments, emitted_en)
+    if zh_p.keywords.text:
+        _collect_item_review_data(zh_p.keywords, "keywords", "zh", "Keywords / 关键词", zh_p.comments_meta, init_baseline, init_comments, emitted_zh)
 
     for kind, val in en_p.elements:
         if kind == "heading":
@@ -553,10 +579,13 @@ def _merge_bilingual_docx(
             cap_zh_txt = cap_zh_item.text if isinstance(cap_zh_item, _RichItem) else ""
             tbl_i += 1
             bid = f"table-{tbl_i}"
+            cap_en_txt = cap_en_item.text or (f"Table {tbl_i}" if cap_en_item.comments else "")
+            if not cap_zh_txt and isinstance(cap_zh_item, _RichItem) and cap_zh_item.comments:
+                cap_zh_txt = f"表 {tbl_i}"
             blocks.append(
                 TableBlock(
                     bid=bid,
-                    caption=BiText(en=cap_en_item.text, zh=cap_zh_txt),
+                    caption=BiText(en=cap_en_txt, zh=cap_zh_txt),
                     headers_en=hdr_en,
                     headers_zh=hdr_zh,
                     rows_en=rows_en,
@@ -591,7 +620,7 @@ def _merge_bilingual_docx(
         title=BiText(en=en_p.title.text, zh=zh_p.title.text),
         highlights=highlights,
         abstract=BiText(en=en_abs_txt, zh=zh_abs_txt),
-        keywords=BiText(en=en_p.keywords, zh=zh_p.keywords),
+        keywords=BiText(en=en_p.keywords.text, zh=zh_p.keywords.text),
         blocks=blocks,
         is_bilingual=True,
         primary_lang="en",

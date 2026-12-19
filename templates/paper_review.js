@@ -296,10 +296,32 @@
     return out;
   }
 
-  function renderRichMathHtml(htmlStr) {
-    if (!htmlStr || htmlStr.indexOf('$') === -1) return htmlStr;
+  function sanitizeEditableHtml(htmlStr) {
+    if (!htmlStr) return '';
     const tmp = document.createElement('div');
-    tmp.innerHTML = htmlStr;
+    tmp.innerHTML = String(htmlStr);
+    tmp.querySelectorAll('script, iframe, object, embed, style, link, meta, base, form').forEach(function(el) {
+      el.remove();
+    });
+    tmp.querySelectorAll('*').forEach(function(el) {
+      Array.from(el.attributes || []).forEach(function(attr) {
+        const name = attr.name.toLowerCase();
+        const val = String(attr.value || '').trim().toLowerCase();
+        if (name.startsWith('on') || name === 'srcdoc') {
+          el.removeAttribute(attr.name);
+        } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && /^(javascript|vbscript|data:text\/html)/i.test(val)) {
+          el.removeAttribute(attr.name);
+        }
+      });
+    });
+    return tmp.innerHTML;
+  }
+
+  function renderRichMathHtml(htmlStr) {
+    const safeHtml = sanitizeEditableHtml(htmlStr);
+    if (!safeHtml || safeHtml.indexOf('$') === -1) return safeHtml;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = safeHtml;
     const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT);
     const targets = [];
     let node;
@@ -1192,7 +1214,16 @@
     reader.onload = function() {
       try {
         const data = JSON.parse(reader.result);
-        if (data.edits) state.edits = data.edits;
+        if (data.edits) {
+          const cleanEdits = {};
+          Object.keys(data.edits).forEach(function(k) {
+            const ed = Object.assign({}, data.edits[k]);
+            if (ed.newHtml) ed.newHtml = sanitizeEditableHtml(ed.newHtml);
+            if (ed.origHtml) ed.origHtml = sanitizeEditableHtml(ed.origHtml);
+            cleanEdits[k] = ed;
+          });
+          state.edits = cleanEdits;
+        }
         if (Array.isArray(data.comments)) {
           state.comments = data.comments.map(function(c) {
             return Object.assign({ tag: 'other', status: 'open' }, c);

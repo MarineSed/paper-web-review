@@ -8,6 +8,7 @@ Zero file I/O; safe fallback preserves raw `<m:t>` text for any uncommon extensi
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -65,10 +66,13 @@ _UNICODE_TO_LATEX: dict[str, str] = {
     "≈": r"\approx ",
     "≡": r"\equiv ",
     "∼": r"\sim ",
+    "≃": r"\simeq ",
     "∝": r"\propto ",
     "∞": r"\infty ",
     "∂": r"\partial ",
     "∇": r"\nabla ",
+    "⊤": r"\top ",
+    "⊥": r"\perp ",
     "∈": r"\in ",
     "∉": r"\notin ",
     "⊂": r"\subset ",
@@ -103,6 +107,19 @@ _UNICODE_TO_LATEX: dict[str, str] = {
     "⟩": r"\rangle ",
     "‖": r"\|",
     "√": r"\sqrt",
+    "ℝ": r"\mathbb{R}",
+    "ℕ": r"\mathbb{N}",
+    "ℤ": r"\mathbb{Z}",
+    "ℚ": r"\mathbb{Q}",
+    "ℂ": r"\mathbb{C}",
+    "𝔼": r"\mathbb{E}",
+    "ℙ": r"\mathbb{P}",
+    "ℓ": r"\ell ",
+    "ℏ": r"\hbar ",
+    "\u2009": r"\,",
+    "\u200a": r"\,",
+    "\u200b": "",
+    "\ufeff": "",
 }
 
 _NARY_MAP: dict[str, str] = {
@@ -141,7 +158,13 @@ _KNOWN_FUNCS: set[str] = {
     "max", "min", "sup", "inf", "arg", "det", "dim", "gcd", "ker", "Pr", "deg",
 }
 
+_LIMIT_OPS: set[str] = {"lim", "limsup", "liminf", "max", "min", "sup", "inf"}
+
 _DELIM_ESCAPE: dict[str, str] = {
+    "(": "(",
+    ")": ")",
+    "[": "[",
+    "]": "]",
     "{": r"\{",
     "}": r"\}",
     "|": "|",
@@ -152,7 +175,17 @@ _DELIM_ESCAPE: dict[str, str] = {
     "⌋": r"\rfloor",
     "⌈": r"\lceil",
     "⌉": r"\rceil",
+    "/": "/",
+    "\\": r"\backslash",
     "": ".",
+}
+
+_LATEX_SPECIAL_ESCAPE: dict[str, str] = {
+    "%": r"\%",
+    "&": r"\&",
+    "#": r"\#",
+    "$": r"\$",
+    "_": r"\_",
 }
 
 
@@ -180,23 +213,69 @@ def _children(el: Any, local_name: str) -> list[Any]:
     return [ch for ch in el if _local(ch.tag) == local_name]
 
 
+def _translate_math_char(ch: str) -> str:
+    if ch in _UNICODE_TO_LATEX:
+        return _UNICODE_TO_LATEX[ch]
+    if ch in _LATEX_SPECIAL_ESCAPE:
+        return _LATEX_SPECIAL_ESCAPE[ch]
+    cp = ord(ch)
+    # Handle Unicode Mathematical Alphanumeric Symbols (U+1D400-U+1D7FF) emitted by Word Equation Editor
+    if 0x1D400 <= cp <= 0x1D7FF:
+        norm = unicodedata.normalize("NFKD", ch)
+        if norm and norm != ch:
+            mapped = "".join(_UNICODE_TO_LATEX.get(c, c) for c in norm)
+            # Detect bold / blackboard-bold / script / fraktur styles via Unicode name
+            uname = unicodedata.name(ch, "")
+            if "DOUBLE-STRUCK" in uname and norm.isalnum():
+                return rf"\mathbb{{{norm}}}"
+            if "SCRIPT" in uname and norm.isalpha():
+                return rf"\mathcal{{{norm}}}"
+            if "FRAKTUR" in uname and norm.isalpha():
+                return rf"\mathfrak{{{norm}}}"
+            if "BOLD" in uname:
+                if "ITALIC" in uname or mapped.startswith("\\"):
+                    return rf"\boldsymbol{{{mapped.strip()}}}"
+                if norm.isalnum():
+                    return rf"\mathbf{{{norm}}}"
+            return mapped
+    return ch
+
+
 def _translate_math_text(raw: str) -> str:
+    return "".join(_translate_math_char(ch) for ch in raw)
+
+
+def _escape_for_mathrm(raw: str) -> str:
     out: list[str] = []
     for ch in raw:
-        out.append(_UNICODE_TO_LATEX.get(ch, ch))
+        if ch in _LATEX_SPECIAL_ESCAPE:
+            out.append(_LATEX_SPECIAL_ESCAPE[ch])
+        elif ch == " ":
+            out.append(r"\,")
+        elif ch in ("−", "–"):
+            out.append("-")
+        elif ch in ("\u200b", "\ufeff"):
+            continue
+        else:
+            out.append(ch)
     return "".join(out)
 
 
 def _convert_run(el: Any) -> str:
     parts: list[str] = []
     is_normal_text = False
+    sty_val = ""
+    scr_val = ""
     rpr = _child(el, "rPr")
     if rpr is not None:
         nor = _child(rpr, "nor")
         sty = _child(rpr, "sty")
-        if nor is not None:
-            is_normal_text = True
-        elif sty is not None and _attr_val(sty) == "p":
+        scr = _child(rpr, "scr")
+        if sty is not None and _attr_val(sty):
+            sty_val = _attr_val(sty) or ""
+        if scr is not None and _attr_val(scr):
+            scr_val = _attr_val(scr) or ""
+        if nor is not None or sty_val == "p":
             is_normal_text = True
 
     for ch in el:
@@ -206,9 +285,31 @@ def _convert_run(el: Any) -> str:
     raw = "".join(parts)
     if not raw:
         return ""
-    converted = _translate_math_text(raw)
-    if is_normal_text and re.fullmatch(r"[A-Za-z0-9.,;: _\-]+", raw):
-        return rf"\mathrm{{{raw}}}"
+
+    # Clean zero-width characters
+    raw_clean = raw.replace("\u200b", "").replace("\ufeff", "")
+    if not raw_clean:
+        return ""
+
+    if scr_val == "double-struck" and re.fullmatch(r"[A-Za-z0-9]+", raw_clean):
+        return rf"\mathbb{{{raw_clean}}}"
+    if scr_val == "script" and re.fullmatch(r"[A-Za-z]+", raw_clean):
+        return rf"\mathcal{{{raw_clean}}}"
+    if scr_val == "fraktur" and re.fullmatch(r"[A-Za-z]+", raw_clean):
+        return rf"\mathfrak{{{raw_clean}}}"
+
+    converted = _translate_math_text(raw_clean)
+
+    if sty_val == "b":
+        if re.fullmatch(r"[A-Za-z0-9]+", raw_clean):
+            return rf"\mathbf{{{raw_clean}}}"
+        return rf"\boldsymbol{{{converted.strip()}}}"
+    if sty_val == "bi":
+        return rf"\boldsymbol{{{converted.strip()}}}"
+
+    # Only wrap alphabetic upright runs in \mathrm{...} (never wrap bare punctuation or pure numbers)
+    if is_normal_text and re.search(r"[A-Za-z]", raw_clean) and re.fullmatch(r"[A-Za-z0-9.,;: _\-/%]+", raw_clean):
+        return rf"\mathrm{{{_escape_for_mathrm(raw_clean)}}}"
     return converted
 
 
@@ -278,21 +379,27 @@ def _convert_delim(el: Any) -> str:
         if s_el is not None and _attr_val(s_el) is not None:
             sep = _attr_val(s_el) or ""
 
-    lb = _DELIM_ESCAPE.get(beg, beg)
-    rb = _DELIM_ESCAPE.get(end, end)
     elems = [_convert_children(e) for e in _children(el, "e")]
-    inner = (f" {sep} " if sep else " ").join(elems)
-    return rf"\left{lb} {inner} \right{rb}"
+    sep_out = _translate_math_text(sep) if sep else ""
+    inner = (f" {sep_out} " if sep_out else " ").join(elems)
+
+    if beg in _DELIM_ESCAPE and end in _DELIM_ESCAPE:
+        lb = _DELIM_ESCAPE[beg]
+        rb = _DELIM_ESCAPE[end]
+        return rf"\left{lb} {inner} \right{rb}"
+    # Graceful fallback if Word uses an exotic non-TeX delimiter symbol
+    return f"{_translate_math_text(beg)}{inner}{_translate_math_text(end)}"
 
 
 def _convert_func(el: Any) -> str:
     fname = _convert_children(_child(el, "fName")).strip()
     body = _convert_children(_child(el, "e")).strip()
-    # Unwrap \mathrm{sin} if present
-    clean_name = re.sub(r"^\\mathrm\{([A-Za-z]+)\}$", r"\1", fname).strip()
+    # Coalesce adjacent \mathrm{l}\mathrm{n} before checking known function names
+    fname_merged = _coalesce_mathrm(fname)
+    clean_name = re.sub(r"^\\mathrm\{([A-Za-z]+)\}$", r"\1", fname_merged).strip()
     if clean_name in _KNOWN_FUNCS:
         return rf"\{clean_name} {body}".strip()
-    return f"{fname} {body}".strip()
+    return f"{fname_merged} {body}".strip()
 
 
 def _convert_acc(el: Any) -> str:
@@ -405,8 +512,11 @@ def _convert_node(el: Any) -> str:
     if loc == "eqArr":
         return _convert_eq_arr(el)
     if loc == "limLow":
-        base = _convert_children(_child(el, "e")).strip()
+        base = _coalesce_mathrm(_convert_children(_child(el, "e")).strip())
         lim = _convert_children(_child(el, "lim")).strip()
+        clean_base = re.sub(r"^\\mathrm\{([A-Za-z]+)\}$", r"\1", base).strip()
+        if clean_base in _LIMIT_OPS:
+            return rf"\{clean_base}_{{{lim}}}"
         return rf"\underset{{{lim}}}{{{base}}}"
     if loc == "limUpp":
         base = _convert_children(_child(el, "e")).strip()
@@ -421,8 +531,19 @@ def _convert_node(el: Any) -> str:
     return _convert_children(el)
 
 
+def _coalesce_mathrm(latex: str) -> str:
+    """Merge adjacent `\\mathrm{a}\\mathrm{b}` runs emitted character-by-character by Word."""
+    prev = None
+    cur = latex
+    while prev != cur:
+        prev = cur
+        cur = re.sub(r"\\mathrm\{([^{}]+)\}\\mathrm\{([^{}]+)\}", r"\\mathrm{\1\2}", cur)
+    return cur
+
+
 def omml_to_latex(omml_element: Any) -> str:
     """Convert an OMML XML element (`<m:oMath>` or `<m:oMathPara>`) into a clean LaTeX string."""
     raw = _convert_node(omml_element)
-    cleaned = re.sub(r"\s+", " ", raw).strip()
+    merged = _coalesce_mathrm(raw)
+    cleaned = re.sub(r"\s+", " ", merged).strip()
     return cleaned

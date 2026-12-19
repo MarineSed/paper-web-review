@@ -173,7 +173,8 @@ def extract_paragraph_rich(
     """
     rev_parts: list[str] = []
     orig_parts: list[str] = []
-    display_eqs: list[str] = []
+    rev_display_eqs: list[str] = []
+    orig_display_eqs: list[str] = []
     rev_authors: list[str] = []
     para_comment_quotes: dict[str, list[str]] = {}
     referenced_cids: list[str] = []
@@ -253,19 +254,24 @@ def extract_paragraph_rich(
         if loc == "oMathPara":
             ltx = omml_to_latex(node)
             if ltx:
-                if not in_del:
-                    display_eqs.append(ltx)
-                if not in_ins and in_del:
-                    _emit_orig(f"$${ltx}$$")
-                elif in_ins and not in_del:
-                    pass
-                elif not in_ins and not in_del:
-                    pass
+                if in_ins and in_del:
+                    return
+                if in_del:
+                    orig_display_eqs.append(ltx)
+                    _emit_orig(f"${ltx}$")
+                elif in_ins:
+                    rev_display_eqs.append(ltx)
+                    _emit_rev(f"${ltx}$")
+                else:
+                    rev_display_eqs.append(ltx)
+                    orig_display_eqs.append(ltx)
             return
 
         if loc == "oMath":
             ltx = omml_to_latex(node)
             if ltx:
+                if in_ins and in_del:
+                    return
                 tok = f"${ltx}$"
                 if in_del:
                     _emit_orig(tok)
@@ -278,6 +284,8 @@ def extract_paragraph_rich(
 
         if loc == "t":
             txt = node.text or ""
+            if in_ins and in_del:
+                return
             if in_del:
                 _emit_orig(txt)
             elif in_ins:
@@ -289,10 +297,13 @@ def extract_paragraph_rich(
 
         if loc == "delText":
             txt = node.text or ""
-            _emit_orig(txt)
+            if not in_ins:
+                _emit_orig(txt)
             return
 
         if loc in ("tab", "br", "cr"):
+            if in_ins and in_del:
+                return
             if in_del:
                 _emit_orig(" ")
             elif in_ins:
@@ -303,6 +314,8 @@ def extract_paragraph_rich(
             return
 
         if loc == "noBreakHyphen":
+            if in_ins and in_del:
+                return
             if in_del:
                 _emit_orig("-")
             elif in_ins:
@@ -323,22 +336,32 @@ def extract_paragraph_rich(
     orig_str = _clean_space("".join(orig_parts))
 
     # Build comment anchors for this paragraph (deduplicated, preserving order)
+    # Also attach any still-open cross-paragraph comment ranges that accumulated text here
+    all_cids = list(referenced_cids)
+    for cid in para_comment_quotes:
+        if cid not in all_cids:
+            all_cids.append(cid)
+
     anchors: list[ParagraphCommentAnchor] = []
     seen_cids: set[str] = set()
-    for cid in referenced_cids:
+    for cid in all_cids:
         if cid in seen_cids:
             continue
         seen_cids.add(cid)
         q = _clean_space("".join(para_comment_quotes.get(cid, [])))[:260]
+        # If a comment range started at the very end of this paragraph (still active, no text yet),
+        # defer emitting it to the following paragraph where its quoted text appears.
+        if cid in active_ranges and not q and cid not in [
+            _get_attr(n, "id") for n in p_elem.iter() if _local(n.tag) == "commentReference"
+        ]:
+            continue
         anchors.append(ParagraphCommentAnchor(comment_id=cid, quote=q))
 
-    # If the paragraph ONLY contains a standalone display equation (`<m:oMathPara>`)
-    # plus optional equation number like `(1)`, keep display_eqs intact.
     if revision_mode == "accept":
         return RichParagraph(
             text=rev_str,
             orig_text=None,
-            display_equations=display_eqs,
+            display_equations=rev_display_eqs,
             comments=anchors,
             revision_authors=rev_authors,
         )
@@ -346,7 +369,7 @@ def extract_paragraph_rich(
         return RichParagraph(
             text=orig_str,
             orig_text=None,
-            display_equations=display_eqs,
+            display_equations=orig_display_eqs,
             comments=anchors,
             revision_authors=rev_authors,
         )
@@ -356,22 +379,42 @@ def extract_paragraph_rich(
     return RichParagraph(
         text=rev_str,
         orig_text=orig_out,
-        display_equations=display_eqs,
+        display_equations=rev_display_eqs,
         comments=anchors,
         revision_authors=rev_authors,
     )
 
 
-def extract_table_cell_text(cell_elem: Any, revision_mode: str = "track") -> str:
-    """Extract rich text (including OMML math and Track Changes) from a `<w:tc>` cell."""
+def extract_table_cell_rich(
+    cell_elem: Any,
+    revision_mode: str = "track",
+    active_comment_ranges: dict[str, list[str]] | None = None,
+) -> tuple[str, list[ParagraphCommentAnchor]]:
+    """Extract cell text (including OMML math and Track Changes) plus any Word comment anchors."""
     parts: list[str] = []
+    cell_comments: list[ParagraphCommentAnchor] = []
     for ch in cell_elem:
         if _local(ch.tag) == "p":
-            rp = extract_paragraph_rich(ch, revision_mode=revision_mode)
+            rp = extract_paragraph_rich(
+                ch,
+                revision_mode=revision_mode,
+                active_comment_ranges=active_comment_ranges,
+            )
             seg = rp.text
             if rp.display_equations:
                 eq_join = " ".join(f"${eq}$" for eq in rp.display_equations)
                 seg = f"{seg} {eq_join}".strip() if seg else eq_join
             if seg:
                 parts.append(seg)
-    return " ".join(parts).strip()
+            for anc in rp.comments:
+                if not anc.quote and seg:
+                    cell_comments.append(ParagraphCommentAnchor(comment_id=anc.comment_id, quote=seg[:260]))
+                else:
+                    cell_comments.append(anc)
+    return " ".join(parts).strip(), cell_comments
+
+
+def extract_table_cell_text(cell_elem: Any, revision_mode: str = "track") -> str:
+    """Extract rich text (including OMML math and Track Changes) from a `<w:tc>` cell."""
+    txt, _ = extract_table_cell_rich(cell_elem, revision_mode=revision_mode)
+    return txt

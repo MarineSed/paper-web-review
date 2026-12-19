@@ -250,10 +250,10 @@ class TestPaperWebReview(unittest.TestCase):
             v2_en = tdir / "v2_en.md"
             v2_zh = tdir / "v2_zh.md"
 
-            v1_en.write_text("# Demo\n\n## 1. Intro\n\nBurial gradually erodes variance.\n\nSecond paragraph stays identical.\n", encoding="utf-8")
-            v1_zh.write_text("# 演示\n\n## 1. 引言\n\n埋藏作用逐步侵蚀方差。\n\n第二段保持完全不变。\n", encoding="utf-8")
-            v2_en.write_text("# Demo\n\n## 1. Intro\n\nBurial gradually diminishes variance.\n\nSecond paragraph stays identical.\n", encoding="utf-8")
-            v2_zh.write_text("# 演示\n\n## 1. 引言\n\n埋藏作用逐步削弱方差。\n\n第二段保持完全不变。\n", encoding="utf-8")
+            v1_en.write_text("# Demo\n\n## 1. Intro\n\nCooling gradually lowers temperature.\n\nSecond paragraph stays identical.\n", encoding="utf-8")
+            v1_zh.write_text("# 演示\n\n## 1. 引言\n\n冷却过程逐步降低温度。\n\n第二段保持完全不变。\n", encoding="utf-8")
+            v2_en.write_text("# Demo\n\n## 1. Intro\n\nCooling gradually reduces temperature.\n\nSecond paragraph stays identical.\n", encoding="utf-8")
+            v2_zh.write_text("# 演示\n\n## 1. 引言\n\n冷却过程逐步减小温差。\n\n第二段保持完全不变。\n", encoding="utf-8")
 
             v1_html = tdir / "v1_review.html"
             v2_html = tdir / "v2_review.html"
@@ -279,8 +279,8 @@ class TestPaperWebReview(unittest.TestCase):
             self.assertTrue(cfg["defaultShowDiff"])
             base_map = cfg.get("baselineOrigHtml", {})
             self.assertEqual(len(base_map), 2)
-            self.assertTrue(any("erodes" in v for v in base_map.values()))
-            self.assertTrue(any("侵蚀" in v for v in base_map.values()))
+            self.assertTrue(any("lowers" in v for v in base_map.values()))
+            self.assertTrue(any("降低温度" in v for v in base_map.values()))
             self.assertFalse(any("Second paragraph" in v or "第二段" in v for v in base_map.values()))
 
     def test_html_upgrade_with_baseline_and_bid_alias(self) -> None:
@@ -375,21 +375,21 @@ class TestPaperWebReview(unittest.TestCase):
 
             # Paragraph 1: Track Changes (<w:del> + <w:ins>) + open comment (id=0) + resolved comment (id=1)
             p1 = d.add_paragraph()
-            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t xml:space="preserve">Burial gradually </w:t></w:r>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t xml:space="preserve">Cooling gradually </w:t></w:r>'))
             p1._p.append(parse_xml(f'<w:commentRangeStart xmlns:w="{W_NS}" w:id="0"/>'))
             p1._p.append(parse_xml(
                 f'<w:del xmlns:w="{W_NS}" w:id="10" w:author="Reviewer A" w:date="2026-12-18T10:00:00Z">'
-                f'<w:r><w:delText>erodes</w:delText></w:r></w:del>'
+                f'<w:r><w:delText>lowers</w:delText></w:r></w:del>'
             ))
             p1._p.append(parse_xml(
                 f'<w:ins xmlns:w="{W_NS}" w:id="11" w:author="Reviewer A" w:date="2026-12-18T10:01:00Z">'
-                f'<w:r><w:t>diminishes</w:t></w:r></w:ins>'
+                f'<w:r><w:t>reduces</w:t></w:r></w:ins>'
             ))
             p1._p.append(parse_xml(f'<w:commentRangeEnd xmlns:w="{W_NS}" w:id="0"/>'))
             p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:commentReference w:id="0"/></w:r>'))
-            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t xml:space="preserve"> recorded </w:t></w:r>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t xml:space="preserve"> beverage </w:t></w:r>'))
             p1._p.append(parse_xml(f'<w:commentRangeStart xmlns:w="{W_NS}" w:id="1"/>'))
-            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t>variance</w:t></w:r>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t>temperature</w:t></w:r>'))
             p1._p.append(parse_xml(f'<w:commentRangeEnd xmlns:w="{W_NS}" w:id="1"/>'))
             p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:commentReference w:id="1"/></w:r>'))
             p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t>.</w:t></w:r>'))
@@ -433,7 +433,7 @@ class TestPaperWebReview(unittest.TestCase):
                 f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 f'<w:comments xmlns:w="{W_NS}" xmlns:w14="{W14_NS}">'
                 f'<w:comment w:id="0" w:author="张三" w:date="2026-12-18T11:20:00Z">'
-                f'<w:p w14:paraId="11111111"><w:r><w:t>请确认这里用词更符合海洋沉积学惯例</w:t></w:r></w:p></w:comment>'
+                f'<w:p w14:paraId="11111111"><w:r><w:t>请确认这里用词更符合热力学表述惯例</w:t></w:r></w:p></w:comment>'
                 f'<w:comment w:id="1" w:author="Dr. Smith" w:date="2026-12-18T12:00:00Z">'
                 f'<w:p w14:paraId="22222222"><w:r><w:t>Already addressed.</w:t></w:r></w:p></w:comment>'
                 f'</w:comments>'
@@ -455,9 +455,9 @@ class TestPaperWebReview(unittest.TestCase):
             eq_blocks = [b for b in doc.blocks if b.kind == "equation"]
             tbl_blocks = [b for b in doc.blocks if b.kind == "table"]
 
-            self.assertIn("diminishes", para_blocks[0].text.en)
-            self.assertNotIn("erodes", para_blocks[0].text.en)
-            self.assertIn("erodes", doc.initial_baseline["p-1::en"])
+            self.assertIn("reduces", para_blocks[0].text.en)
+            self.assertNotIn("lowers", para_blocks[0].text.en)
+            self.assertIn("lowers", doc.initial_baseline["p-1::en"])
             self.assertIn(r"$\frac{P}{Q}$", para_blocks[1].text.en)
             self.assertEqual(len(eq_blocks), 1)
             self.assertIn("E=mc", eq_blocks[0].latex)
@@ -468,10 +468,10 @@ class TestPaperWebReview(unittest.TestCase):
             self.assertEqual(c0["tag"], "other")
             self.assertEqual(c0["author"], "Word · 张三")
             self.assertEqual(c0["status"], "open")
-            self.assertEqual(c0["quote"], "diminishes")
+            self.assertEqual(c0["quote"], "reduces")
             self.assertEqual(c1["author"], "Word · Dr. Smith")
             self.assertEqual(c1["status"], "resolved")
-            self.assertEqual(c1["quote"], "variance")
+            self.assertEqual(c1["quote"], "temperature")
 
             html_out = build_html_document(doc, use_pandoc=False)
             m_cfg = re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', html_out, re.S)
@@ -484,7 +484,7 @@ class TestPaperWebReview(unittest.TestCase):
             # 2) Reject mode restores pre-revision text with empty baseline
             doc_rej = load_docx_document(docx_path, revision_mode="reject")
             p_rej = [b for b in doc_rej.blocks if b.kind == "paragraph"][0]
-            self.assertIn("erodes", p_rej.text.en)
+            self.assertIn("lowers", p_rej.text.en)
             self.assertEqual(doc_rej.initial_baseline, {})
 
     def test_multi_version_history_chain_v1_to_v2_to_v3(self) -> None:
@@ -610,8 +610,194 @@ class TestPaperWebReview(unittest.TestCase):
             asset_base_dir=EXAMPLES_DIR,
             embed_images=False,
         )
-        for token in ("buildMathCache()", "renderMathTokenHtml(", "renderRichMathHtml(", "renderLatexMiniHtml(", "d-ws"):
+        for token in (
+            "buildMathCache()",
+            "renderMathTokenHtml(",
+            "renderRichMathHtml(",
+            "renderLatexMiniHtml(",
+            "sanitizeEditableHtml(",
+            "d-ws",
+        ):
             self.assertIn(token, html_out)
+
+    def test_source_info_strips_local_directory_paths(self) -> None:
+        import re
+
+        html_out = build_html_document(
+            load_markdown_document(EXAMPLES_DIR / "dummy_paper_en.md", zh_path=EXAMPLES_DIR / "dummy_paper_zh.md"),
+            asset_base_dir=EXAMPLES_DIR,
+            embed_images=False,
+        )
+        cfg = json.loads(re.search(r'<script id="paper-config" type="application/json">(.*?)</script>', html_out, re.S).group(1))
+        src_info = cfg["sourceInfo"]
+        self.assertEqual(src_info["en"], "dummy_paper_en.md")
+        self.assertEqual(src_info["zh"], "dummy_paper_zh.md")
+        for val in src_info.values():
+            self.assertNotIn("\\", str(val))
+            self.assertNotIn("/", str(val))
+
+    def test_omml_advanced_unicode_styles_escaping_and_pandoc_roundtrip(self) -> None:
+        import xml.etree.ElementTree as ET
+        from src.adapters.omml_converter import omml_to_latex
+        from src.math_renderer import MathMlCache
+
+        M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+        cases = [
+            (
+                f'<m:oMath xmlns:m="{M}"><m:r><m:t>𝑥∈ℝ, 𝛽</m:t></m:r><m:sSup><m:e><m:r><m:t>q</m:t></m:r></m:e><m:sup><m:r><m:t>⊤</m:t></m:r></m:sup></m:sSup></m:oMath>',
+                ["x", r"\in", r"\mathbb{R}", r"\beta", r"\top"],
+            ),
+            (
+                f'<m:oMath xmlns:m="{M}">'
+                f'<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>q</m:t></m:r>'
+                f'<m:r><m:t>=</m:t></m:r>'
+                f'<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>β</m:t></m:r>'
+                f'<m:r><m:t>+</m:t></m:r>'
+                f'<m:r><m:rPr><m:scr m:val="script"/></m:rPr><m:t>L</m:t></m:r>'
+                f'<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>o</m:t></m:r>'
+                f'<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>l</m:t></m:r>'
+                f'<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>d</m:t></m:r>'
+                f'</m:oMath>',
+                [r"\mathbf{q}", r"\boldsymbol{\beta}", r"\mathcal{L}", r"\mathrm{old}"],
+            ),
+            (
+                f'<m:oMath xmlns:m="{M}"><m:r><m:rPr><m:nor/></m:rPr><m:t>err_5%</m:t></m:r></m:oMath>',
+                [r"\mathrm{err\_5\%}"],
+            ),
+            (
+                f'<m:oMath xmlns:m="{M}"><m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>t→∞</m:t></m:r></m:lim></m:limLow><m:r><m:t>T(t)</m:t></m:r></m:oMath>',
+                [r"\lim_{t\rightarrow \infty}", "T(t)"],
+            ),
+            (
+                f'<m:oMath xmlns:m="{M}"><m:d><m:dPr><m:begChr m:val="{{"/>'
+                f'<m:endChr m:val=""/></m:dPr><m:e><m:r><m:t>x+1</m:t></m:r></m:e></m:d></m:oMath>',
+                [r"\left\{", r"\right."],
+            ),
+        ]
+        all_ltx = []
+        for xml_str, expected in cases:
+            ltx = omml_to_latex(ET.fromstring(xml_str))
+            self.assertNotIn("$", ltx.replace(r"\$", ""))
+            for tok in expected:
+                self.assertIn(tok, ltx)
+            all_ltx.append(ltx)
+
+        mml = MathMlCache(use_pandoc=True)
+        if mml.pandoc_available:
+            mml.warm(all_ltx, [])
+            for expr in all_ltx:
+                rendered = mml.inline(expr)
+                self.assertNotIn("math-fallback", rendered, f"Pandoc failed on OMML LaTeX: {expr}")
+                self.assertIn("<math", rendered)
+
+    def test_docx_nested_revisions_table_comments_replies_and_math_revisions(self) -> None:
+        import zipfile
+        try:
+            from docx import Document
+            from docx.oxml import parse_xml
+        except ImportError:
+            self.skipTest("python-docx not installed")
+
+        W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+        W14_NS = "http://schemas.microsoft.com/office/word/2010/wordml"
+        W15_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            docx_path = tdir / "stress_review.docx"
+            d = Document()
+            d.add_heading("Word Stress Test", level=0)
+            d.add_heading("1. Methods", level=1)
+
+            p1 = d.add_paragraph()
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:t xml:space="preserve">Rate </w:t></w:r>'))
+            p1._p.append(parse_xml(
+                f'<w:ins xmlns:w="{W_NS}" w:id="1" w:author="A">'
+                f'<w:del w:id="2" w:author="B"><w:r><w:delText>phantom </w:delText></w:r></w:del>'
+                f'<w:r><w:t>constant </w:t></w:r>'
+                f'</w:ins>'
+            ))
+            p1._p.append(parse_xml(
+                f'<w:del xmlns:w="{W_NS}" w:id="3" w:author="A">'
+                f'<m:oMath xmlns:m="{M_NS}"><m:r><m:t>k=0.1</m:t></m:r></m:oMath>'
+                f'</w:del>'
+            ))
+            p1._p.append(parse_xml(
+                f'<w:ins xmlns:w="{W_NS}" w:id="4" w:author="A">'
+                f'<m:oMath xmlns:m="{M_NS}"><m:r><m:t>k=0.05</m:t></m:r></m:oMath>'
+                f'</w:ins>'
+            ))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:commentReference w:id="10"/></w:r>'))
+            p1._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:commentReference w:id="11"/></w:r>'))
+
+            tbl = d.add_table(rows=2, cols=2)
+            tbl.cell(0, 0).text = "Vessel"
+            tbl.cell(0, 1).text = "Value"
+            tbl.cell(1, 0).text = "Flask"
+            c_p = tbl.cell(1, 1).paragraphs[0]
+            c_p._p.append(parse_xml(f'<w:commentRangeStart xmlns:w="{W_NS}" w:id="12"/>'))
+            c_p._p.append(parse_xml(f'<w:del xmlns:w="{W_NS}" w:id="5"><w:r><w:delText>90</w:delText></w:r></w:del>'))
+            c_p._p.append(parse_xml(f'<w:ins xmlns:w="{W_NS}" w:id="6"><w:r><w:t>81.6</w:t></w:r></w:ins>'))
+            c_p._p.append(parse_xml(f'<w:commentRangeEnd xmlns:w="{W_NS}" w:id="12"/>'))
+            c_p._p.append(parse_xml(f'<w:r xmlns:w="{W_NS}"><w:commentReference w:id="12"/></w:r>'))
+
+            d.save(str(docx_path))
+
+            comments_xml = (
+                f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<w:comments xmlns:w="{W_NS}" xmlns:w14="{W14_NS}" xmlns:m="{M_NS}">'
+                f'<w:comment w:id="10" w:author="Reviewer &lt;img src=x onerror=alert(1)&gt;" w:date="2026-12-19T08:00:00Z">'
+                f'<w:p w14:paraId="AAAA0001"><w:r><w:t>Check </w:t></w:r><m:oMath><m:r><m:t>k</m:t></m:r></m:oMath></w:p>'
+                f'<w:p w14:paraId="AAAA0002"><w:r><w:t>Second line of comment.</w:t></w:r></w:p>'
+                f'</w:comment>'
+                f'<w:comment w:id="11" w:author="Author" w:date="2026-12-19T09:00:00Z">'
+                f'<w:p w14:paraId="BBBB0001"><w:r><w:t>Fixed in v2.</w:t></w:r></w:p>'
+                f'</w:comment>'
+                f'<w:comment w:id="12" w:author="Table Reviewer" w:date="2026-12-19T10:00:00Z">'
+                f'<w:p w14:paraId="CCCC0001"><w:r><w:t>Verify table number.</w:t></w:r></w:p>'
+                f'</w:comment>'
+                f'</w:comments>'
+            )
+            comments_ext_xml = (
+                f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<w15:commentsEx xmlns:w15="{W15_NS}">'
+                f'<w15:commentEx w15:paraId="AAAA0001" w15:done="0"/>'
+                f'<w15:commentEx w15:paraId="BBBB0001" w15:paraIdParent="AAAA0001" w15:done="0"/>'
+                f'<w15:commentEx w15:paraId="CCCC0001" w15:done="0"/>'
+                f'</w15:commentsEx>'
+            )
+            with zipfile.ZipFile(docx_path, "a") as zf:
+                zf.writestr("word/comments.xml", comments_xml)
+                zf.writestr("word/commentsExtended.xml", comments_ext_xml)
+
+            doc = load_docx_document(docx_path, revision_mode="track")
+            p_blk = [b for b in doc.blocks if b.kind == "paragraph"][0]
+            tbl_blk = [b for b in doc.blocks if b.kind == "table"][0]
+
+            self.assertNotIn("phantom", p_blk.text.en)
+            self.assertNotIn("phantom", doc.initial_baseline["p-1::en"])
+            self.assertIn("$k=0.05$", p_blk.text.en)
+            self.assertIn("$k=0.1$", doc.initial_baseline["p-1::en"])
+            self.assertEqual(tbl_blk.rows_en[0][1], "81.6")
+
+            self.assertEqual(len(doc.initial_comments), 3)
+            c_by_id = {c["id"]: c for c in doc.initial_comments}
+            self.assertIn("$k$", c_by_id["word_c_en_10"]["text"])
+            self.assertIn("Second line of comment.", c_by_id["word_c_en_10"]["text"])
+            self.assertTrue(c_by_id["word_c_en_11"]["text"].startswith("(回复)"))
+            self.assertEqual(c_by_id["word_c_en_12"]["bid"], "table-1-cap")
+            self.assertEqual(c_by_id["word_c_en_12"]["quote"], "81.6")
+
+            html_out = build_html_document(doc, use_pandoc=False)
+            self.assertIn('data-bid="table-1-cap"', html_out)
+
+            doc_rej = load_docx_document(docx_path, revision_mode="reject")
+            p_rej = [b for b in doc_rej.blocks if b.kind == "paragraph"][0]
+            tbl_rej = [b for b in doc_rej.blocks if b.kind == "table"][0]
+            self.assertIn("$k=0.1$", p_rej.text.en)
+            self.assertNotIn("phantom", p_rej.text.en)
+            self.assertEqual(tbl_rej.rows_en[0][1], "90")
 
 
 if __name__ == "__main__":

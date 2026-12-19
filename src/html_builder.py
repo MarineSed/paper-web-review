@@ -293,6 +293,20 @@ def _clean_storage_key(storage_key: str) -> str:
     return storage_key if storage_key.endswith("_clean") else f"{storage_key}_clean"
 
 
+def _sanitize_source_info(info: dict | None) -> dict:
+    """Keep only basenames (never absolute local directories or usernames) in exported HTML config."""
+    if not isinstance(info, dict):
+        return {}
+    path_keys = {"source", "en", "zh", "bib", "zh_json"}
+    out: dict = {}
+    for k, v in info.items():
+        if k in path_keys and isinstance(v, str) and v.strip():
+            out[k] = Path(v).name
+        else:
+            out[k] = v
+    return out
+
+
 def build_html_document(
     doc: PaperDocument,
     asset_base_dir: Path | None = None,
@@ -546,7 +560,7 @@ def build_html_document(
         "versionInfo": version_info,
         "versionHistory": version_history,
         "tags": list(ANNOTATION_TAGS),
-        "sourceInfo": doc.source_info,
+        "sourceInfo": _sanitize_source_info(doc.source_info),
     }
     if clean_name and not is_clean:
         config_payload["cleanName"] = clean_name
@@ -718,7 +732,7 @@ def upgrade_legacy_review_html(
         "versionInfo": version_info,
         "versionHistory": version_history,
         "tags": list(ANNOTATION_TAGS),
-        "sourceInfo": {"format": "html_upgrade", "source": str(Path(legacy_html_path).resolve())},
+        "sourceInfo": {"format": "html_upgrade", "source": Path(legacy_html_path).name},
     }
     if clean_name and not is_clean:
         config_payload["cleanName"] = clean_name
