@@ -91,9 +91,10 @@ python scripts/sync_review_notes.py --input Revisions_Backup.json --out outputs/
 - **Zero Local Path Leakage**: Generated HTML `paper-config` metadata strips absolute directory paths and stores basenames only, so sharing single-file `.html` reviews never exposes local directories or OS usernames.
 - **Read-Only Source Guardrail**: `ensure_safe_output_path()` blocks overwriting source manuscripts or writing inside `data/raw/`.
 - **Offline XSS Sanitization**: Inline edit rendering and JSON backup import run through `sanitizeEditableHtml()`, stripping `<script>`, `<iframe>`, `on*=` attributes, and `javascript:` URLs.
+- **Resilient Inline Editing & Saving**: Click any inline math formula in edit mode to expand and edit its `$...$` source directly; line-break/formatting-only edits are preserved; switching slots/views/leaving the page prompts before discarding unsaved changes; and `localStorage` quota/write failures trigger a prominent warning toast while keeping edits in memory for JSON export.
 
 ## Running Unit Tests
 ```bash
 python -m unittest discover -s tests -v
 ```
-> **Note:** Unit tests (18 automated cases covering all adapters, OMML + Pandoc round-trip, Word nested revisions/table comments, `Marked` + `Clean` pairs, privacy path stripping, and guardrails) run inside temporary directories that are automatically deleted on completion. To generate a persistent HTML file you can open in a browser, run **Quick Start #1** above.
+> **Note:** Unit tests (19 automated cases covering all adapters, OMML + Pandoc round-trip, Word nested revisions/table comments, `Marked` + `Clean` pairs, inline edit save/formula safeguards, privacy path stripping, and guardrails) run inside temporary directories that are automatically deleted on completion. To generate a persistent HTML file you can open in a browser, run **Quick Start #1** above.
