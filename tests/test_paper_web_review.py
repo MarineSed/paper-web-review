@@ -799,6 +799,31 @@ class TestPaperWebReview(unittest.TestCase):
             self.assertNotIn("phantom", p_rej.text.en)
             self.assertEqual(tbl_rej.rows_en[0][1], "90")
 
+    def test_editor_save_safeguards_and_inline_math_edit(self) -> None:
+        js_path = SKILL_ROOT / "templates" / "paper_review.js"
+        css_path = SKILL_ROOT / "templates" / "paper_review.css"
+        js = js_path.read_text(encoding="utf-8")
+        css = css_path.read_text(encoding="utf-8")
+
+        # 1. localStorage failure surfaces explicit warning instead of silent catch
+        self.assertIn("localStorage save failed:", js)
+        self.assertIn("showToast('⚠", js)
+        self.assertIn("return false;", js)
+        self.assertIn(".toast.error", css)
+
+        # 2. Line-break / formatting-only edits preserved & newText derived from newHtml
+        self.assertIn("function normalizeEditableSignature(", js)
+        self.assertIn("const newText = extractTextFromHtml(newHtml);", js)
+        self.assertIn("newText === orig.text && newSig === origSig", js)
+
+        # 3. Inline formulas expandable to $...$ on click while editing
+        self.assertIn("function expandEditableMath(", js)
+        self.assertIn(".rev-slot.is-editing math", css)
+
+        # 4. Unsaved edit guard before slot switches / diff toggle / unload
+        self.assertIn("function resolveActiveEditBeforeAction(", js)
+        self.assertIn("window.addEventListener('beforeunload'", js)
+
 
 if __name__ == "__main__":
     unittest.main()

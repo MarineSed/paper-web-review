@@ -41,6 +41,8 @@
   let baselineDiffs = {};
   let activeBaselineLabel = '';
   let activeEditKey = null;
+  let activeEditOrigHtml = null;
+  let storageWarned = false;
   let pendingSel = null;
   let toastTimer = null;
 
@@ -50,13 +52,115 @@
     return TAG_MAP[tagId] || TAG_MAP['other'] || { id: 'other', label: '其他', color: '#475569' };
   }
 
-  function showToast(msg) {
+  function showToast(msg, isError) {
     const el = document.getElementById('toast');
     if (!el) return;
     el.textContent = msg;
+    el.classList.toggle('error', Boolean(isError));
     el.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function() { el.classList.remove('show'); }, 2600);
+    toastTimer = setTimeout(function() {
+      el.classList.remove('show', 'error');
+    }, isError ? 5500 : 2600);
+  }
+
+  function normalizeEditableSignature(htmlStr) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = sanitizeEditableHtml(htmlStr || '');
+    tmp.querySelectorAll('br').forEach(function(br) {
+      br.replaceWith(document.createTextNode('\n'));
+    });
+    tmp.querySelectorAll('div, p').forEach(function(blk) {
+      if (blk.previousSibling) blk.insertAdjacentText('beforebegin', '\n');
+    });
+    tmp.querySelectorAll('math').forEach(function(m) {
+      const ann = m.querySelector('annotation');
+      const tok = ann ? ('$' + ann.textContent.trim() + '$') : m.textContent.trim();
+      m.replaceWith(document.createTextNode(tok));
+    });
+    tmp.querySelectorAll('.math-inline-fallback[data-tex]').forEach(function(el) {
+      const tex = (el.getAttribute('data-tex') || '').trim();
+      el.replaceWith(document.createTextNode(tex ? ('$' + tex + '$') : el.textContent));
+    });
+    return tmp.textContent
+      .replace(/[ \t\f\v]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function extractTextFromHtml(htmlStr) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = htmlStr || '';
+    return extractReadableText(tmp);
+  }
+
+  function getActiveEditTarget() {
+    if (!activeEditKey) return null;
+    const parts = activeEditKey.split('::');
+    if (parts.length !== 2) return null;
+    const row = document.querySelector('.rev-row[data-bid="' + parts[0] + '"]');
+    if (!row) return null;
+    const slot = row.querySelector('.rev-slot[data-lang="' + parts[1] + '"]');
+    if (!slot) return null;
+    const txtEl = slot.querySelector('.txt');
+    if (!txtEl) return null;
+    return { bid: parts[0], lang: parts[1], slot: slot, txtEl: txtEl };
+  }
+
+  function hasUnsavedEdit() {
+    const t = getActiveEditTarget();
+    if (!t || activeEditOrigHtml === null) return false;
+    return normalizeEditableSignature(t.txtEl.innerHTML) !== normalizeEditableSignature(activeEditOrigHtml);
+  }
+
+  function resolveActiveEditBeforeAction(nextActionLabel) {
+    const t = getActiveEditTarget();
+    if (!t) {
+      activeEditKey = null;
+      activeEditOrigHtml = null;
+      return true;
+    }
+    if (!hasUnsavedEdit()) {
+      t.txtEl.removeAttribute('contenteditable');
+      activeEditKey = null;
+      activeEditOrigHtml = null;
+      return true;
+    }
+    const saveFirst = confirm(
+      '当前段落有未保存的修改（即将' + (nextActionLabel || '切换操作') + '）。\n' +
+      '点击“确定”先保存修改，点击“取消”放弃本次未保存改动。'
+    );
+    if (saveFirst) {
+      commitEdit(t.bid, t.lang);
+      return true;
+    }
+    t.txtEl.removeAttribute('contenteditable');
+    activeEditKey = null;
+    activeEditOrigHtml = null;
+    return true;
+  }
+
+  function expandEditableMath(mathEl) {
+    if (!mathEl || !mathEl.parentNode) return;
+    let tex = '';
+    if (mathEl.tagName && mathEl.tagName.toLowerCase() === 'math') {
+      const ann = mathEl.querySelector('annotation');
+      tex = ann ? ann.textContent.trim() : mathEl.textContent.trim();
+    } else {
+      tex = (mathEl.getAttribute('data-tex') || mathEl.textContent || '').trim();
+    }
+    if (!tex) return;
+    const txtNode = document.createTextNode('$' + tex + '$');
+    mathEl.parentNode.replaceChild(txtNode, mathEl);
+    try {
+      const range = document.createRange();
+      const sel = window.getSelection();
+      range.setStart(txtNode, 1);
+      range.setEnd(txtNode, txtNode.nodeValue.length - 1);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch (e) {}
   }
 
   function extractReadableText(rootEl) {
@@ -512,6 +616,7 @@
         state.edits = JSON.parse(JSON.stringify(snap.edits || {}));
         state.comments = JSON.parse(JSON.stringify(snap.comments || []));
         activeEditKey = null;
+        activeEditOrigHtml = null;
         saveStorage();
         renderAllSlots();
         updateStatsAndDrawer();
@@ -527,6 +632,7 @@
   }
 
   window.selectBaselineVersion = function(versionId) {
+    resolveActiveEditBeforeAction('切换对比基准');
     rebuildBaselineDiffs(versionId);
     if (!state.showDiff && Object.keys(baselineDiffs).length > 0) {
       state.showDiff = true;
@@ -569,7 +675,20 @@
         comments: state.comments,
         snapshots: state.snapshots
       }));
-    } catch (e) {}
+      storageWarned = false;
+      return true;
+    } catch (e) {
+      if (typeof console !== 'undefined' && console.error) {
+        console.error('[paper-web-review] localStorage save failed:', e);
+      }
+      if (!storageWarned) {
+        storageWarned = true;
+        showToast('⚠ 浏览器本地存储空间已满（多个本地 HTML 共享约 5 MB），改动仅暂存于当前页面。请立即“导出 JSON”备份，并可清理旧版网页缓存。', true);
+      } else {
+        showToast('⚠ 写入本地存储失败，请立即“导出 JSON”备份当前修改。', true);
+      }
+      return false;
+    }
   }
 
   function loadStorage() {
@@ -719,18 +838,26 @@
   }
 
   window.startEdit = function(bid, lang) {
-    if (activeEditKey) renderAllSlots();
+    const key = slotKey(bid, lang);
+    if (activeEditKey === key) return;
+    if (activeEditKey) {
+      resolveActiveEditBeforeAction('编辑其他段落');
+      renderAllSlots();
+    }
     const row = document.querySelector('.rev-row[data-bid="' + bid + '"]');
     if (!row) return;
     const slot = row.querySelector('.rev-slot[data-lang="' + lang + '"]');
     if (!slot) return;
     const txtEl = slot.querySelector('.txt');
-    const key = slotKey(bid, lang);
     activeEditKey = key;
+    activeEditOrigHtml = txtEl.innerHTML;
 
     if (!state.review) toggleReviewMode(true);
     slot.classList.add('is-editing');
-    txtEl.querySelectorAll('math, .math-inline-fallback').forEach(function(m) { m.setAttribute('contenteditable', 'false'); });
+    txtEl.querySelectorAll('math, .math-inline-fallback').forEach(function(m) {
+      m.setAttribute('contenteditable', 'false');
+      m.setAttribute('title', '点击展开为 $...$ 源码并编辑公式');
+    });
     txtEl.setAttribute('contenteditable', 'true');
     txtEl.focus();
 
@@ -749,13 +876,15 @@
     bCancel.textContent = '✕ 取消';
     bCancel.onclick = function() {
       txtEl.removeAttribute('contenteditable');
+      txtEl.onclick = null;
       activeEditKey = null;
+      activeEditOrigHtml = null;
       renderAllSlots();
     };
 
     const hint = document.createElement('span');
     hint.className = 'edit-hint';
-    hint.textContent = 'Ctrl+Enter 保存 · Esc 取消';
+    hint.textContent = '点击公式可展开编辑 · Ctrl+Enter 保存 · Esc 取消';
 
     ctrl.appendChild(bSave);
     ctrl.appendChild(bCancel);
@@ -779,11 +908,22 @@
       bRev.onclick = function() {
         delete state.edits[key];
         activeEditKey = null;
+        activeEditOrigHtml = null;
         saveStorage(); renderAllSlots(); updateStatsAndDrawer();
       };
       ctrl.appendChild(bRev);
     }
     txtEl.insertAdjacentElement('afterend', ctrl);
+
+    txtEl.onclick = function(ev) {
+      if (!slot.classList.contains('is-editing') || !ev.target || !ev.target.closest) return;
+      const mEl = ev.target.closest('math, .math-inline-fallback[data-tex]');
+      if (mEl && txtEl.contains(mEl)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        expandEditableMath(mEl);
+      }
+    };
 
     txtEl.onkeydown = function(ev) {
       if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
@@ -792,7 +932,9 @@
       } else if (ev.key === 'Escape') {
         ev.preventDefault();
         txtEl.removeAttribute('contenteditable');
+        txtEl.onclick = null;
         activeEditKey = null;
+        activeEditOrigHtml = null;
         renderAllSlots();
       }
     };
@@ -800,17 +942,25 @@
 
   function commitEdit(bid, lang) {
     const row = document.querySelector('.rev-row[data-bid="' + bid + '"]');
+    if (!row) return;
     const slot = row.querySelector('.rev-slot[data-lang="' + lang + '"]');
+    if (!slot) return;
     const txtEl = slot.querySelector('.txt');
     const key = slotKey(bid, lang);
     txtEl.removeAttribute('contenteditable');
-    txtEl.querySelectorAll('math, .math-inline-fallback').forEach(function(m) { m.removeAttribute('contenteditable'); });
+    txtEl.onclick = null;
+    txtEl.querySelectorAll('math, .math-inline-fallback').forEach(function(m) {
+      m.removeAttribute('contenteditable');
+      m.removeAttribute('title');
+    });
 
     const newHtml = renderRichMathHtml(txtEl.innerHTML);
-    const newText = extractReadableText(txtEl);
+    const newText = extractTextFromHtml(newHtml);
     const orig = origCache[key];
+    const origSig = normalizeEditableSignature(orig.html);
+    const newSig = normalizeEditableSignature(newHtml);
 
-    if (newText === orig.text) {
+    if (newText === orig.text && newSig === origSig) {
       delete state.edits[key];
     } else {
       state.edits[key] = {
@@ -826,9 +976,11 @@
       };
     }
     activeEditKey = null;
-    saveStorage();
+    activeEditOrigHtml = null;
+    const saved = saveStorage();
     renderAllSlots();
     updateStatsAndDrawer();
+    if (saved) showToast('已保存修改 ✓');
   }
 
   function openCommentComposer(bid, lang, quote) {
@@ -874,6 +1026,7 @@
     comp.querySelector('.btn-save').onclick = function() {
       const val = ta.value.trim();
       if (!val) return;
+      resolveActiveEditBeforeAction('添加批注');
       state.comments.push({
         id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         key: slotKey(bid, lang),
@@ -1074,6 +1227,7 @@
   };
 
   window.toggleDiffView = function() {
+    resolveActiveEditBeforeAction('切换修订对比视图');
     state.showDiff = !state.showDiff;
     document.getElementById('btn-diff-view').classList.toggle('active', state.showDiff);
     saveStorage();
@@ -1242,12 +1396,20 @@
     reader.readAsText(file, 'utf-8');
   };
 
+  window.addEventListener('beforeunload', function(ev) {
+    if (hasUnsavedEdit()) {
+      ev.preventDefault();
+      ev.returnValue = '';
+    }
+  });
+
   window.resetAll = function() {
     if (Object.keys(state.edits).length === 0 && state.comments.length === 0) return;
     if (!confirm('确认清空当前浏览器保存的全部修改与批注记录？此操作不可撤销。')) return;
     state.edits = {};
     state.comments = [];
     activeEditKey = null;
+    activeEditOrigHtml = null;
     saveStorage();
     renderAllSlots();
     updateStatsAndDrawer();

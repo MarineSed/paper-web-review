@@ -537,6 +537,18 @@ html[data-review="on"] .rev-slot.is-editing .slot-toolbar,
 .btn-cancel { background: var(--panel); color: var(--muted); }
 .btn-revert { background: transparent; color: #dc2626; border-color: #fca5a5 !important; margin-left: auto; }
 .edit-hint { font-size: 10.5px; color: var(--muted); }
+.rev-slot.is-editing math,
+.rev-slot.is-editing .math-inline-fallback[data-tex] {
+  cursor: pointer;
+  border-radius: 3px;
+  outline: 1px dashed rgba(217, 119, 6, 0.45);
+  outline-offset: 1px;
+}
+.rev-slot.is-editing math:hover,
+.rev-slot.is-editing .math-inline-fallback[data-tex]:hover {
+  background: rgba(217, 119, 6, 0.14);
+  outline-color: var(--review-accent);
+}
 
 .diff-preview {
   margin-top: 6px;
@@ -707,6 +719,14 @@ del.d-del .math-inline-fallback, ins.d-ins .math-inline-fallback { color: inheri
   z-index: 1200;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.error {
+  background: #b91c1c;
+  color: #fff;
+  max-width: min(560px, 92vw);
+  border-radius: 8px;
+  line-height: 1.45;
+  text-align: center;
+}
 
 /* Right Collapsible Review Drawer */
 aside.review-drawer {
