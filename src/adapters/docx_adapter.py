@@ -206,7 +206,8 @@ def _parse_single_docx(docx_path: Path, revision_mode: str = "track") -> _Parsed
                 parsed.references.append(txt)
                 continue
 
-            if re.match(r"^(?:Table|表)\s*[A-Za-z0-9.\-]+[.:：]?", txt, re.I):
+            # Require explicit punctuation after table label so prose like "表 1 中的…" or "Table 1 shows…" is never swallowed
+            if re.match(r"^(?:Table|表)\s*[A-Za-z0-9]+(?:[.\-][A-Za-z0-9]+)*\s*[.:：](?!\d)", txt, re.I):
                 pending_table_caption = rich_item
                 continue
 

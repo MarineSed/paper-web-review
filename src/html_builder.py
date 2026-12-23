@@ -184,6 +184,30 @@ def _render_table(tbl: TableBlock, mml: MathMlCache, is_bilingual: bool, primary
     return "\n".join(out)
 
 
+_FIG_PREFIX_RE = re.compile(
+    r"^((?:Fig(?:ure)?\.?|图|附图)\s*[A-Za-z]*\d+[A-Za-z0-9.\-]*\s*[.:：](?!\d))\s*(.*)$",
+    re.I | re.S,
+)
+_FIG_BOLD_PREFIX_RE = re.compile(
+    r"^\*{2}(?:Fig(?:ure)?\.?|图|附图)\s*[A-Za-z]*\d+[A-Za-z0-9.\-]*\s*[.:：](?!\d)\s*\*{2}",
+    re.I,
+)
+
+
+def _format_fig_caption(label: str, raw_cap: str, mml: MathMlCache) -> str:
+    """Avoid duplicating prefixes like 'Fig. 1. Fig. 1.' or 'Fig. 7. Fig. S1.'."""
+    stripped = raw_cap.lstrip()
+    if _FIG_BOLD_PREFIX_RE.match(stripped):
+        return render_inline_html(raw_cap, mml)
+    m = _FIG_PREFIX_RE.match(stripped)
+    if m:
+        prefix, body = m.group(1).strip(), m.group(2)
+        body_html = render_inline_html(body, mml) if body else ""
+        return f"<strong>{html.escape(prefix)}</strong> {body_html}".strip()
+    body_html = render_inline_html(raw_cap, mml)
+    return f"<strong>{html.escape(label)}.</strong> {body_html}" if label else body_html
+
+
 def _render_figure(
     fig: FigureBlock,
     mml: MathMlCache,
@@ -196,10 +220,8 @@ def _render_figure(
     src = _resolve_figure_src(fig, asset_base_dir, embed_images)
     lbl_en = fig.label.en.strip()
     lbl_zh = fig.label.zh.strip()
-    en_cap_body = render_inline_html(fig.caption.en, mml)
-    zh_cap_body = render_inline_html(fig.caption.zh, mml)
-    en_cap = f"<strong>{html.escape(lbl_en)}.</strong> {en_cap_body}" if lbl_en else en_cap_body
-    zh_cap = f"<strong>{html.escape(lbl_zh)}.</strong> {zh_cap_body}" if lbl_zh else zh_cap_body
+    en_cap = _format_fig_caption(lbl_en, fig.caption.en, mml)
+    zh_cap = _format_fig_caption(lbl_zh, fig.caption.zh, mml)
 
     alt_text = html.escape(lbl_en or lbl_zh or fig.sec_label)
     img_tag = (

@@ -824,6 +824,88 @@ class TestPaperWebReview(unittest.TestCase):
         self.assertIn("function resolveActiveEditBeforeAction(", js)
         self.assertIn("window.addEventListener('beforeunload'", js)
 
+    def test_docx_prose_table_ref_omml_nary_and_fig_prefix(self) -> None:
+        from docx import Document as DocxDoc
+        from lxml import etree
+        from src.adapters.docx_adapter import load_docx_document
+        from src.adapters.omml_converter import omml_to_latex
+        from src.html_builder import build_html_document
+        from src.schema import BiText, FigureBlock, PaperDocument
+
+        # 1. OMML n-ary symbols inside <m:t> emit trailing space (never \sumh / \sumw)
+        M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+        om = etree.fromstring(f'<m:oMath xmlns:m="{M[1:-1]}"><m:r><m:t>∑h+∫x+∏y</m:t></m:r></m:oMath>')
+        ltx = omml_to_latex(om)
+        self.assertEqual(ltx, r"\sum h+\int x+\prod y")
+
+        # 2. Bilingual DOCX prose starting with "Table 1 ..." / "表 1 ..." is NOT swallowed as caption
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            en_doc = td_p / "en.docx"
+            zh_doc = td_p / "zh.docx"
+            for path, title, cap, prose, next_cap in (
+                (en_doc, "Title", "Table 1. Summary.", "Table 1 summarizes two processes.", "Table 2. Results."),
+                (zh_doc, "标题", "表 1. 汇总。", "表 1 中的另外两类过程无需扩散。", "表 2. 结果。"),
+            ):
+                d = DocxDoc()
+                d.add_heading(title, level=1)
+                d.add_paragraph(cap)
+                t1 = d.add_table(rows=1, cols=2)
+                t1.rows[0].cells[0].text = "A"
+                t1.rows[0].cells[1].text = "B"
+                d.add_paragraph(prose)
+                d.add_paragraph(next_cap)
+                t2 = d.add_table(rows=1, cols=2)
+                t2.rows[0].cells[0].text = "C"
+                t2.rows[0].cells[1].text = "D"
+                d.save(str(path))
+            paper = load_docx_document(en_doc, zh_path=zh_doc)
+            paras = [b for b in paper.blocks if b.kind == "paragraph"]
+            tbls = [b for b in paper.blocks if b.kind == "table"]
+            self.assertEqual(len(paras), 1)
+            self.assertIn("Table 1 summarizes", paras[0].text.en)
+            self.assertIn("表 1 中的另外两类过程", paras[0].text.zh)
+            self.assertEqual(len(tbls), 2)
+            self.assertEqual(tbls[1].caption.zh, "表 2. 结果。")
+
+        # 3. Figure captions with existing labels do not duplicate prefixes (including Fig. S1)
+        fig_doc = PaperDocument(
+            title=BiText(en="Test", zh="测试"),
+            blocks=[
+                FigureBlock(
+                    bid="fig-1",
+                    image_path="",
+                    label=BiText(en="Fig. 1", zh="图 1"),
+                    caption=BiText(en="Fig. 1. Forward model.", zh="图 1. 正演模型。"),
+                    embedded_data_uri="data:image/png;base64,iVBORw0KGgo=",
+                ),
+                FigureBlock(
+                    bid="fig-2",
+                    image_path="",
+                    label=BiText(en="Fig. 7", zh="图 7"),
+                    caption=BiText(en="Fig. S1. Supplementary plot.", zh="图 S1. 补充图。"),
+                    embedded_data_uri="data:image/png;base64,iVBORw0KGgo=",
+                ),
+                FigureBlock(
+                    bid="fig-3",
+                    image_path="",
+                    label=BiText(en="Fig. 3", zh="图 3"),
+                    caption=BiText(en="No prefix caption.", zh="无前缀图注。"),
+                    embedded_data_uri="data:image/png;base64,iVBORw0KGgo=",
+                ),
+            ],
+        )
+        html_out = build_html_document(fig_doc, use_pandoc=False, embed_images=False)
+        self.assertIn("<strong>Fig. 1.</strong> Forward model.", html_out)
+        self.assertNotIn("Fig. 1. Fig. 1.", html_out)
+        self.assertIn("<strong>图 1.</strong> 正演模型。", html_out)
+        self.assertNotIn("图 1. 图 1.", html_out)
+        self.assertIn("<strong>Fig. S1.</strong> Supplementary plot.", html_out)
+        self.assertNotIn("Fig. 7. Fig. S1.", html_out)
+        self.assertIn("<strong>图 S1.</strong> 补充图。", html_out)
+        self.assertIn("<strong>Fig. 3.</strong> No prefix caption.", html_out)
+        self.assertIn("<strong>图 3.</strong> 无前缀图注。", html_out)
+
 
 if __name__ == "__main__":
     unittest.main()
